@@ -17,7 +17,7 @@ export const firstDay = (now, tz) => addDays(dayKey(now, tz), -6);
 //  - "late": 1 hour after, only if nobody has logged it
 export function reminders({ tasks, done, now, tz, notified, members }) {
   const today = dayKey(now, tz), live = tasks.filter(t => t.active !== false);
-  const slots = [...agenda(live, today, tz, done), ...agenda(live, addDays(today, 1), tz, done).filter(s => s.due - now <= SOON)];
+  const slots = [...agenda(live, today, tz, done, now), ...agenda(live, addDays(today, 1), tz, done).filter(s => s.due - now <= SOON)];
   const skip = missedIds(slots, now), out = [], seen = new Set();
   const time = ms => new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(ms);
   for (const s of slots) {

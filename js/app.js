@@ -4,7 +4,7 @@ import { $, esc, ic, DOG, show, hide, sheetOpen, toast, btn, hold, facts, field,
 
 const ls = { get: k => { try { return localStorage.getItem('petsync.' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('petsync.' + k) : localStorage.setItem('petsync.' + k, v); } catch { /* storage blocked */ } } };
 let db, unsubs = [], lastPct = 0, viewKey = '', pendingSlot = null, after = null;
-const S = { user: undefined, meDoc: null, hid: null, house: null, members: [], pets: [], tasks: [], tags: [], done: new Map(), activity: [], health: [], loaded: {}, stale: false, tab: 'home', pet: 'all', day: null, filt: 'all', person: 'all', date: '', actLimit: 60, authMode: 'in', onb: ls.get('onb') || '', queue: JSON.parse(ls.get('queue') || '[]') };
+const S = { user: undefined, meDoc: null, hid: null, house: null, members: [], pets: [], tasks: [], tags: [], done: new Map(), activity: [], health: [], loaded: {}, seen: {}, slow: false, stale: false, tab: 'home', pet: 'all', day: null, filt: 'all', person: 'all', date: '', actLimit: 60, authMode: 'in', onb: ls.get('onb') || '', queue: JSON.parse(ls.get('queue') || '[]') };
 
 // ---- Shortcuts to common facts ----
 const now = () => Date.now(), tz = () => S.house?.tz || Intl.DateTimeFormat().resolvedOptions().timeZone, today = () => L.dayKey(now(), tz());
@@ -16,8 +16,8 @@ const me = () => S.members.find(m => m.id === S.user?.uid), role = () => me()?.r
 const who = id => S.members.find(m => m.id === id)?.name || 'Former member', petOf = id => S.pets.find(p => p.id === id), petName = id => petOf(id)?.name || 'your pet';
 const type = t => L.TYPES[t] || L.TYPES.other, when = e => e.clientAt || e.at, H = p => `households/${S.hid}/${p}`;
 const tasksShown = () => S.tasks.filter(t => t.active !== false && (S.pet === 'all' || t.petId === S.pet));
-const slots = () => L.agenda(tasksShown(), today(), tz(), S.done);
-const isQueued = id => S.queue.some(q => q.id === id && q.hid === S.hid);
+const slots = () => L.agenda(tasksShown(), today(), tz(), S.done, now());
+const mine = q => q.hid === S.hid && (!q.uid || q.uid === S.user?.uid), isQueued = id => S.queue.some(q => q.id === id && mine(q));
 const dayWord = d => d === today() ? 'today' : d === L.addDays(today(), 1) ? 'tomorrow' : d === L.addDays(today(), -1) ? 'yesterday' : dateText(d);
 const dueText = s => `${s.day === today() ? '' : dayWord(s.day) + ' at '}${time(s.due)}`;
 const feedsOf = pid => S.tasks.filter(t => t.type === 'feed' && t.active !== false && (!pid || pid === 'all' || t.petId === pid));
@@ -27,19 +27,22 @@ const memo = e => ({ 'permission-denied': "You don't have permission to do that.
 const attempt = async (fn, ok) => { if (!navigator.onLine && !isDemo) { toast('Connect to the internet first.'); return false; } try { await fn(); if (ok) toast(ok); return true; } catch (e) { console.error(e); toast(memo(e)); return false; } };
 
 // ---- Loading and live updates ----
-function stop() { for (const u of unsubs) u(); unsubs = []; Object.assign(S, { house: null, members: [], pets: [], tasks: [], tags: [], done: new Map(), activity: [], health: [], loaded: {}, stale: false }); actUnsub = healthUnsub = null; }
-let actUnsub, healthUnsub, watchedDay;
+function stop() { for (const u of unsubs) u(); unsubs = []; Object.assign(S, { house: null, members: [], pets: [], tasks: [], tags: [], done: new Map(), activity: [], health: [], loaded: {}, seen: {}, slow: false, stale: false }); clearTimeout(slowTimer); actUnsub = healthUnsub = null; }
+let actUnsub, healthUnsub, watchedDay, slowTimer;
 function follow(hid) {
   stop(); S.hid = hid; if (!hid) return render();
-  watchedDay = today();
+  watchedDay = today(); N.state = 'unknown'; // notifications are turned on per household
+  slowTimer = setTimeout(() => { S.slow = true; changed(); }, 8000);
   const lost = e => { console.error(e); if (e?.code === 'permission-denied') { stop(); S.lost = true; } else toast(memo(e)); render(); };
-  const part = (k, opt, put) => unsubs.push(db.watch(H(k), opt || {}, (rows, cached) => { put(rows); if (!cached) S.loaded[k] = true; if (k === 'completions') S.stale = cached; changed(); }, lost));
-  unsubs.push(db.watchDoc(`households/${hid}`, d => { S.house = d; S.loaded.house = true; changed(); }, lost));
+  const part = (k, opt, put) => unsubs.push(db.watch(H(k), opt || {}, (rows, cached) => { put(rows); S.seen[k] = true; if (!cached) S.loaded[k] = true; if (k === 'completions') S.stale = cached; changed(); }, lost));
+  unsubs.push(db.watchDoc(`households/${hid}`, d => { S.house = d; S.loaded.house = S.seen.house = true; changed(); }, lost));
   part('members', null, r => { S.members = r; }); part('pets', null, r => { S.pets = r.sort((a, b) => a.createdAt - b.createdAt); }); part('tasks', null, r => { S.tasks = r; }); part('tags', null, r => { S.tags = r; });
   part('completions', { where: [['day', '>=', L.addDays(watchedDay, -7)]] }, r => { S.done = new Map(r.map(c => [c.id, c])); });
 }
-const ready = () => ['house', 'members', 'pets', 'tasks', 'tags', 'completions'].every(k => S.loaded[k]);
-function changed() { render(); if (ready()) { checkTap(); flush(); } }
+const PARTS = ['house', 'members', 'pets', 'tasks', 'tags', 'completions'], ready = () => PARTS.every(k => S.loaded[k]);
+// Without a connection the server never answers, so a tap works from the copy saved on this phone.
+const canTap = () => ready() || ((!navigator.onLine || S.slow) && PARTS.every(k => S.seen[k]) && !!me());
+function changed() { render(); if (canTap()) checkTap(); if (ready()) flush(); }
 function followActivity() {
   actUnsub?.(); const o = S.date ? { where: [['day', '==', S.date]] } : { order: 'at', limit: S.actLimit };
   actUnsub = db.watch(H('activity'), o, r => { S.activity = r.sort((a, b) => b.at - a.at); S.loaded.activity = true; if (S.tab === 'activity') render(); }, e => toast(memo(e))); unsubs.push(actUnsub);
@@ -55,27 +58,28 @@ function readHash() {
 }
 async function checkTap() {
   const [id, t] = (ls.get('tap') || '').split('|'); if (!id || tapBusy || document.visibilityState !== 'visible') return;
-  ls.set('tap', null); if (now() - t > 15 * L.MIN) return; // too old to mean "just now"
+  ls.set('tap', null); if (now() - t > 15 * L.MIN) return toast('An earlier tap was too old to log. Tap the tag again.'); // too old to mean "just now"
   tapBusy = true; try { await tap(id); } finally { tapBusy = false; }
 }
 async function tap(id) {
   const tag = S.tags.find(t => t.id === id);
   if (!tag) {
+    if (!ready()) return show(`<span class="ic big p">${ic('off')}</span><h2>Can't check this tag</h2><p>It isn't saved on this phone yet. Nothing has been recorded. Connect to the internet and tap again.</p>${btn('close', 'Close', 'first')}`, 'alert');
     for (const h of S.meDoc?.hids || []) if (h !== S.hid) { let o = null; try { o = await db.get(`households/${h}/tags/${id}`); } catch { /* not a member there */ } if (o) { ls.set('tap', `${id}|${now()}`); await switchTo(h); return; } }
     return show(`<span class="ic big p">${ic('tag')}</span><h2>This tag isn't set up for you</h2><p>It may have been removed, or belong to a household you haven't joined. Ask for an invitation if someone else set it up.</p>${btn('close', 'Close', 'first')}`);
   }
-  const tasks = S.tasks.filter(t => tag.taskIds.includes(t.id)), r = L.resolveTap(tasks, { now: now(), tz: tz(), done: S.done, uid: S.user.uid });
+  const tasks = S.tasks.filter(t => tag.taskIds.includes(t.id)), r = L.resolveTap(tasks, { now: now(), tz: tz(), done: S.done, uid: S.user.uid, members: S.members });
   S.lastTag = tag; S.tab = 'home'; render();
   if (r.action === 'log') return r.slot.task.type === 'med' || tag.ask ? openSlot(r.slot) : isDone(r.slot.id) ? already(S.done.get(r.slot.id)) : log(r.slot);
   if (r.action === 'any') return tag.ask || r.task.type === 'med' ? openSlot(anySlot(r.task)) : log(anySlot(r.task));
   if (r.action === 'choose') return choose(r.slots, r.any);
-  if (r.action === 'done') return already(r.entry);
+  if (r.action === 'done') return already(r.entry, r);
   if (r.action === 'early') return notDue(r.slot);
   show(`<h2>Nothing to log here</h2><p>No active tasks are connected to “${esc(tag.name)}”.</p>${admin() ? btn('tag:' + tag.id, 'Edit this tag', 'first') : ''}${btn('close', 'Close', 'soft')}`);
 }
 const isDone = id => L.isDone(S.done, id);
 const anySlot = task => ({ id: `${task.id}_${today()}_a${Math.floor(now() / (5 * L.MIN))}`, task, day: today(), due: null });
-let choices = {};
+let choices = {}, others = null;
 function choose(list, any = []) {
   choices = {}; const all = [...list, ...any.map(anySlot)]; all.forEach((s, i) => { choices['c' + i] = s; });
   const easy = list.filter(s => s.task.type !== 'med');
@@ -97,7 +101,7 @@ async function log(slot, o = {}) {
   if (slot.due === null && !o.reason) { const l = lastOf(c => c.taskId === t.id); if (l && now() - when(l) < 5 * L.MIN) return already(l); }
   if (!online) {
     if (t.type === 'med') return needNet();
-    if (!isQueued(slot.id)) { S.queue.push({ hid: S.hid, id: slot.id, taskId: t.id, day: slot.day, due: slot.due, at: now(), o }); ls.set('queue', JSON.stringify(S.queue)); }
+    if (!isQueued(slot.id)) { S.queue.push({ hid: S.hid, uid: S.user.uid, id: slot.id, taskId: t.id, day: slot.day, due: slot.due, at: now(), o }); ls.set('queue', JSON.stringify(S.queue)); }
     render(); return notShared(t.name);
   }
   const slow = setTimeout(() => show(`<h2>Saving…</h2><p>Waiting for the database to confirm. Nobody else can see this yet.</p>`), 700);
@@ -109,23 +113,24 @@ async function log(slot, o = {}) {
 }
 let flushing = false;
 async function flush() {
-  if (flushing || !S.queue.length || !navigator.onLine || !ready()) return; flushing = true; let ok = 0, dup = 0;
-  for (const q of S.queue.filter(q => q.hid === S.hid)) {
-    const task = S.tasks.find(t => t.id === q.taskId);
-    try { if (task) { await record({ ...q, task }, { ...q.o, clientAt: q.at }); ok++; } } catch (e) { if (e.code === 'already') dup++; else if (e.code !== 'permission-denied') break; }
+  if (flushing || !S.queue.length || !navigator.onLine || !ready()) return; flushing = true; let ok = 0, dup = 0, bad = 0; const uid = S.user.uid, hid = S.hid;
+  for (const q of S.queue.filter(mine)) { // only this person's own entries, never someone else's on a shared phone
+    if (S.user?.uid !== uid || S.hid !== hid) break; const task = S.tasks.find(t => t.id === q.taskId);
+    try { if (task) { await record({ ...q, task }, { ...q.o, clientAt: q.at }); ok++; } else bad++; } catch (e) { if (e.code === 'already') dup++; else if (e.code === 'permission-denied') bad++; else break; }
     S.queue = S.queue.filter(x => x !== q);
   }
   ls.set('queue', JSON.stringify(S.queue)); flushing = false; render();
-  if (ok || dup) toast([ok && `${ok} saved entr${ok === 1 ? 'y is' : 'ies are'} now shared.`, dup && `${dup} had already been done by someone else.`].filter(Boolean).join(' '));
+  if (ok || dup || bad) toast([ok && `${ok} saved entr${ok === 1 ? 'y is' : 'ies are'} now shared.`, dup && `${dup} had already been done.`, bad && `${bad} couldn't be shared because the task was removed or you no longer have permission.`].filter(Boolean).join(' '));
 }
 function success(slot, o = {}) {
   const t = slot.task; after = slot; try { navigator.vibrate?.(30); } catch { /* not supported */ }
   show(`<div class="ok">${tickArt}<h2 style="margin-top:22px">${esc(o.reason ? 'Extra recorded' : type(t.type).done(petName(t.petId)))}</h2><p style="margin-top:8px">${esc(t.name)} by ${esc(me().name)}, ${time(now())}.</p></div>${btn('close', 'Done')}${btn('undoLast', t.type === 'med' ? 'Undo this record' : 'Undo', 'soft')}${t.type === 'med' || !S.lastTag ? '' : btn('wrong', 'I did something else', 'line')}`);
 }
-function already(e) {
+function already(e, r = {}) {
+  others = r.slots?.length || r.any?.length ? r : null;
   const med = e.type === 'med', p = e.petName, task = S.tasks.find(t => t.id === e.taskId), feed = e.type === 'feed';
   const head = feed ? `${p} has already been fed!` : med ? 'This dose is already recorded' : e.type === 'water' ? `${p}'s water is already fresh` : `${e.taskName} is already done`;
-  show(`<span class="ic big p">${ic(med ? 'pill' : 'warn')}</span><h2>${esc(head)}</h2><p>${esc(who(e.by))} ${med ? `recorded ${esc(e.amount || 'the dose')}` : feed ? 'completed this feeding' : 'did this'} at ${time(when(e))}, ${now() - when(e) < L.MIN ? 'just now' : `approximately ${span(now() - when(e))} ago`}.</p>${feed ? `<p>${esc(nextFeedText(e.petId))}</p>` : ''}${med ? "<p>PetSync won't record it twice. If you're unsure what was given, call your vet.</p>" : ''}${btn('close', 'Dismiss', 'first')}${btn('history:' + e.type, 'View history', 'soft')}${task && (!med || admin()) ? btn('extra:' + e.taskId, med ? 'A different dose was already given' : feed ? 'Record an additional feeding' : 'Record it again', med ? 'line' : 'soft') : ''}`, 'alert');
+  show(`<span class="ic big p">${ic(med ? 'pill' : 'warn')}</span><h2>${esc(head)}</h2><p>${esc(who(e.by))} ${med ? `recorded ${esc(e.amount || 'the dose')}` : feed ? 'completed this feeding' : 'did this'} at ${time(when(e))}, ${now() - when(e) < L.MIN ? 'just now' : `approximately ${span(now() - when(e))} ago`}.</p>${feed ? `<p>${esc(nextFeedText(e.petId))}</p>` : ''}${med ? "<p>PetSync won't record it twice. If you're unsure what was given, call your vet.</p>" : ''}${btn('close', 'Dismiss', 'first')}${others ? btn('other', 'I did something else', 'soft') : ''}${btn('history:' + e.type, 'View history', 'soft')}${task && (!med || admin()) ? btn('extra:' + e.taskId, med ? 'A different dose was already given' : feed ? 'Record an additional feeding' : 'Record it again', med ? 'line' : 'soft') : ''}`, 'alert');
 }
 // Nothing is due. Never save a future time slot; an early tap is recorded as an extra entry for today.
 function notDue(s) {
@@ -137,7 +142,7 @@ const notShared = n => show(`<span class="ic big p">${ic('off')}</span><h2>Not s
 function openSlot(s) {
   const t = s.task, cur = S.done.get(s.id); if (cur?.status === 'done') return already(cur); if (isQueued(s.id)) return notShared(t.name);
   if (s.due && s.day > today()) return notDue(s);
-  pendingSlot = s; const med = t.type === 'med', last = lastOf(c => c.taskId === t.id), wait = s.due ? s.due - now() : 0, a = L.assignee(t, s.day), h = L.habits([t], S.done, tz())[0];
+  pendingSlot = s; const med = t.type === 'med', last = lastOf(c => c.taskId === t.id), wait = s.due ? s.due - now() : 0, a = L.assignee(t, s.day, S.members, now()), h = L.habits([t], S.done, tz())[0];
   if (med && !navigator.onLine && !isDemo) return needNet();
   const info = [['Pet', petName(t.petId)], ...(s.due ? [['Scheduled', dueText(s)]] : []), ['Last recorded', last ? `${dayWord(last.day)} ${time(when(last))}, ${who(last.by)}${last.amount ? ', ' + last.amount : ''}` : 'None in the last 7 days'], ...(t.note ? [['Instructions', t.note]] : []), ...(a ? [['Whose turn', who(a)]] : []), ...(h && !med ? [['Usually done', `around ${hmText(h.usual)}, mostly ${who(h.top)}`]] : [])];
   show(`<span class="ic big ${med ? 'p' : ''}">${ic(type(t.type).icon)}</span><h2>${med ? `Give ${esc(petName(t.petId))}'s medication?` : esc(t.name) + '?'}</h2>${med && t.name !== 'Medication' ? `<p>${esc(t.name)}</p>` : ''}${facts(info)}${wait > L.HOUR ? `<p class="late"><b>This is ${span(wait)} before the scheduled time.</b></p>` : ''}${field('amount', med ? 'Dose given' : 'Amount or length (optional)', t.amount)}${field('note', 'Note (optional)')}${med ? `<label class="check"><input type="checkbox" id="sure">I gave this dose myself</label>${hold('doSlot', 'Hold to record dose', 'id="medgo" disabled')}` : btn('doSlot', 'Mark as done', 'first')}${btn('close', 'Not now', 'soft')}${admin() ? btn('task:' + t.id, 'Edit this task', 'line') : ''}`);
@@ -145,7 +150,7 @@ function openSlot(s) {
 
 // ---- Drawing ----
 function row(s, action) {
-  const t = s.task, e = S.done.get(s.id), d = e?.status === 'done', q = isQueued(s.id), gone = !d && !q && s.due && s.day === today() && L.missedIds(slots(), now()).has(s.id), late = !d && !q && !gone && s.due && now() - s.due > 30 * L.MIN, a = L.assignee(t, s.day), many = S.pets.length > 1 ? `${petName(t.petId)}, ` : '';
+  const t = s.task, e = S.done.get(s.id), d = e?.status === 'done', q = isQueued(s.id), gone = !d && !q && s.due && L.missedIds(slots(), now()).has(s.id), late = !d && !q && !gone && s.due && now() - s.due > 30 * L.MIN, a = L.assignee(t, s.day, S.members, now()), many = S.pets.length > 1 ? `${petName(t.petId)}, ` : '';
   return `<button type="button" class="task" data-a="${action || 'slot:' + s.id}"><span class="ic ${t.type === 'med' || late ? 'p' : ''}">${ic(type(t.type).icon)}</span><span class="g"><b>${esc(t.name)}</b><small>${esc(many)}${d ? `${esc(who(e.by))}, ${time(when(e))}` : gone ? 'skipped, a later one came round' : q ? 'on this phone only' : a ? `${a === S.user.uid ? 'your turn' : 'for ' + esc(who(a))}` : late ? 'nobody has done this yet' : 'anyone'}</small></span>${d ? `<span class="tick" role="img" aria-label="Done">${ic('check')}</span>` : `<span class="st ${late || q ? 'late' : ''}">${q ? 'Not shared' : gone ? 'Missed' : late ? 'Overdue' : s.due ? esc(dueText(s)) : 'Any time'}</span>`}</button>`;
 }
 const hero = p => `<div class="hero">${p?.photo ? `<img src="${esc(p.photo)}" alt="${esc(p.name)}">` : DOG}${p && admin() ? `<label class="photo">${ic('cam')}${p.photo ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" id="petphoto" data-pet="${esc(p.id)}"></label>` : ''}</div>`;
@@ -173,12 +178,14 @@ const V = {
       else if (bySlot[e.slotId] && e.kind === 'undo') bySlot[e.slotId].undone = e;
       else if (bySlot[e.slotId] && e.kind === 'edit') Object.assign(bySlot[e.slotId], { amount: e.amount, fixed: true });
     }
+    // An undo made on another day may be outside the loaded history, so trust the saved entry too.
+    for (const r of recs) if (!r.undone && S.done.get(r.e.slotId)?.status === 'undone') r.undone = { by: null };
     const keep = r => (S.filt === 'all' || r.e.type === S.filt) && (S.person === 'all' || r.e.by === S.person) && (S.pet === 'all' || r.e.petId === S.pet);
     const shown = recs.filter(keep).reverse(), live = shown.filter(r => !r.undone), hidden = shown.length - live.length, list = S.showUndone ? shown : live;
     const many = S.pets.length > 1, verb = r => { const t = r.e.type, p = many ? ' ' + r.e.petName : ''; return { feed: 'Fed' + (p || ''), water: 'Fresh water' + (p && ' for' + p), med: 'Medication given' + (p && ' to' + p), walk: 'Walk' + (p && ' with' + p), potty: 'Bathroom break', litter: 'Litter box cleaned', treat: 'Treat', groom: 'Groomed' + p, teeth: 'Teeth brushed', train: 'Training', play: 'Playtime' }[t] || r.e.taskName; };
     const days = []; for (const r of list) { const d = days.at(-1); d && d.day === r.e.day ? d.rows.push(r) : days.push({ day: r.e.day, rows: [r] }); }
     const summary = rows => { const n = {}; for (const r of rows) if (!r.undone) n[r.e.type] = (n[r.e.type] || 0) + 1; return Object.entries(n).map(([t, k]) => `<span class="pill">${ic(type(t).icon)}${esc(type(t).name)}${k > 1 ? ' ×' + k : ''}</span>`).join(''); };
-    const line = r => { const e = r.e, tags = [e.kind === 'extra' && `Extra${e.reason ? ': ' + e.reason : ''}`, r.fixed && 'Corrected', e.clientAt && 'Saved offline', r.undone && `Undone by ${who(r.undone.by)}`].filter(Boolean);
+    const line = r => { const e = r.e, tags = [e.kind === 'extra' && `Extra${e.reason ? ': ' + e.reason : ''}`, r.fixed && 'Corrected', e.clientAt && 'Saved offline', r.undone && (r.undone.by ? `Undone by ${who(r.undone.by)}` : 'Undone')].filter(Boolean);
       return `<button type="button" class="task ${r.undone ? 'undone' : ''}" data-a="entry:${e.id}"><span class="ic ${e.type === 'med' ? 'p' : ''}">${ic(type(e.type).icon)}</span><span class="g"><b>${esc(verb(r))}</b><small>${esc(who(e.by))}${r.amount ? ' · ' + esc(r.amount) : ''}${e.note && e.kind !== 'edit' ? ' · ' + esc(e.note) : ''}</small>${tags.length ? `<span class="tags">${tags.map(x => `<i>${esc(x)}</i>`).join('')}</span>` : ''}</span><span class="st">${time(when(e))}</span></button>`; };
     const types = [...new Set(S.tasks.map(t => t.type))], filtered = S.filt !== 'all' || S.person !== 'all' || S.date || (many && S.pet !== 'all');
     return `<div class="top"><h2>Activity</h2><p>What was done, newest first. Tap one to fix it.</p></div><div class="chips"><button type="button" data-a="filt:all" aria-pressed="${S.filt === 'all'}">Everything</button>${types.map(t => `<button type="button" data-a="filt:${t}" aria-pressed="${S.filt === t}">${type(t).name}</button>`).join('')}</div><div class="pad" style="padding-top:0">${S.moreFilters || filtered ? `<div class="two">${select('person', 'Person', [['all', 'Everyone'], ...S.members.map(m => [m.id, m.name])], S.person)}<label class="f">Day<input id="date" type="date" max="${today()}" value="${S.date}"></label></div>${many ? select('petfilter', 'Pet', [['all', 'All pets'], ...S.pets.map(p => [p.id, p.name])], S.pet) : ''}${filtered ? btn('clearfilters', 'Clear filters', 'line') : ''}` : btn('morefilters', 'Filter by person or day', 'line')}
@@ -206,16 +213,27 @@ async function checkPush() {
   if (!canPush()) { N.state = isDemo ? 'demo' : isIOS() && !standalone() ? 'ios-browser' : 'unsupported'; return; }
   if (Notification.permission === 'denied') { N.state = 'denied'; return; }
   try { const c = await db.get('config/push'); N.key = c?.vapidPublicKey || null; } catch { N.key = null; }
-  const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+  const hid = S.hid, reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+  // Being signed up in the browser isn't enough: this household also needs this phone's entry, under this person.
+  let mineOn = !!sub && Notification.permission === 'granted';
+  if (mineOn) try { mineOn = (await db.get(H('push/' + deviceId())))?.uid === S.user?.uid; } catch (e) { if (e.code === 'permission-denied') mineOn = false; /* otherwise offline: keep what the browser says */ }
+  if (S.hid !== hid) return;
   // If the key changed, sign up again with the new one.
-  if (sub && N.key && ls.get('pushkey') !== N.key && Notification.permission === 'granted') { await sub.unsubscribe(); return subscribe(); }
-  N.state = sub && Notification.permission === 'granted' ? 'on' : N.key ? 'off' : 'waiting';
+  if (mineOn && N.key && ls.get('pushkey') !== N.key) return subscribe();
+  N.state = mineOn ? 'on' : N.key ? 'off' : 'waiting';
 }
 async function subscribe() {
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await navigator.serviceWorker.ready, old = await reg.pushManager.getSubscription();
+  if (old && ls.get('pushkey') !== N.key) await old.unsubscribe();
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(N.key) });
   await db.write([['set', H('push/' + deviceId()), { uid: S.user.uid, name: me().name, sub: JSON.stringify(sub), device: isIOS() ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer', createdAt: SERVER }]]);
   ls.set('pushkey', N.key); N.state = 'on';
+}
+// Signing out stops this phone's notifications for every household. Never holds up signing out for long.
+async function dropPush() {
+  if (!canPush()) return; const u = S.user?.uid, hids = [...new Set([...(S.meDoc?.hids || []), S.hid])].filter(Boolean);
+  const work = async () => { const reg = await navigator.serviceWorker.getRegistration(), sub = await reg?.pushManager.getSubscription(); if (!sub || !u) return; await Promise.allSettled([sub.unsubscribe(), ...(navigator.onLine ? hids.map(h => db.write([['delete', `households/${h}/push/${deviceId()}`]])) : [])]); };
+  await Promise.race([work().catch(console.error), new Promise(r => setTimeout(r, 3000))]); ls.set('pushkey', null); N.state = 'unknown';
 }
 function notifyCard() {
   if (N.state === 'unknown') { checkPush().then(() => { if (S.tab === 'settings') render(true); }); }
@@ -241,7 +259,7 @@ function chart(w) {
 }
 const start = { // Screens before the dashboard
   auth: () => `<div class="start"><h1>${S.authMode === 'up' ? 'Create your account' : 'Welcome to PetSync'}</h1><p>${ls.get('tap') ? 'Sign in once and this phone is remembered. Your tap will be logged as soon as you\'re in.' : 'Sign in once and this phone is remembered.'}</p>${isDemo ? '' : btn('google', 'Continue with Google', 'first')}${S.authMode === 'up' || isDemo ? field('name', 'Your name', '', 'autocomplete="name" maxlength="40"') : ''}${isDemo ? '' : `<label class="f">Email<input id="email" type="email" autocomplete="email"></label><label class="f">Password<input id="pw" type="password" autocomplete="${S.authMode === 'up' ? 'new-password' : 'current-password'}"></label>`}${btn('auth', isDemo ? 'Start the demo' : S.authMode === 'up' ? 'Create account' : 'Sign in', isDemo ? 'first' : '')}${isDemo ? '' : btn('authmode', S.authMode === 'up' ? 'I already have an account' : 'Create an account with email', 'line') + (S.authMode === 'in' ? btn('forgot', 'Forgot password', 'line') : '')}</div>`,
-  found: () => `<div class="start"><h1>Set up your household</h1><p>Start a new one, or join someone who already has.</p>${field('myname', 'Your name', S.user.name, 'maxlength="40"')}${ls.get('join') ? '' : field('hname', 'Household name', '', 'maxlength="60" placeholder="Our home"') + btn('create', 'Create household', 'first')}${field('code', 'Invitation code', ls.get('join') || '', 'autocapitalize="characters"')}${btn('join', 'Join household', ls.get('join') ? 'first' : 'soft')}${btn('signout', 'Use a different account', 'line')}</div>`,
+  found: () => `<div class="start"><h1>Set up your household</h1><p>Start a new one, or join someone who already has.</p>${field('myname', 'Your name', S.user.name || S.typedName || '', 'maxlength="40"')}${ls.get('join') ? '' : field('hname', 'Household name', '', 'maxlength="60" placeholder="Our home"') + btn('create', 'Create household', 'first')}${field('code', 'Invitation code', ls.get('join') || '', 'autocapitalize="characters"')}${btn('join', 'Join household', ls.get('join') ? 'first' : 'soft')}${ls.get('join') ? btn('nojoin', 'Start a new household instead', 'soft') : ''}${btn('signout', 'Use a different account', 'line')}</div>`,
   lost: () => `<div class="start"><h1>You no longer have access</h1><p>You were removed from this household, or your pet sitter access ended.</p>${btn('forget', 'Continue', 'first')}</div>`,
   pet: () => `<div class="start">${dots(1)}<h1>Who are we looking after?</h1>${field('pname', 'Pet name', '', 'maxlength="40"')}${select('species', 'Species', ['Dog', 'Cat', 'Rabbit', 'Bird', 'Other'].map(x => [x, x]), 'Dog')}${btn('firstpet', 'Continue', 'first')}</div>`,
   plan: () => { const p = S.pets[0]; return `<div class="start">${dots(2)}<h1>What does ${esc(p.name)} need?</h1><p>Pick what you want tracked. You can change times and add more later.</p><div class="list" style="margin-top:18px">${L.starter(p.species, today()).map((t, i) => `<div class="pick"><input type="checkbox" id="pl${i}" ${t.on ? 'checked' : ''}><label for="pl${i}" style="flex:1">${esc(t.name)}<br><small>${t.sched.mode === 'anytime' ? 'Log it whenever it happens' : t.sched.mode === 'everyDays' ? 'Every week' : t.sched.times.length > 1 ? 'Twice a day' : 'Every day'}</small></label><span style="flex:none;display:grid;gap:4px">${t.sched.times?.map((h, j) => `<input type="time" id="pl${i}t${j}" value="${h}" aria-label="${esc(t.name)} time ${j + 1}" style="min-height:40px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);padding:0 8px">`).join('') || ''}</span></div>`).join('')}</div>${btn('saveplan', 'Save the plan', 'first')}</div>`; },
@@ -284,7 +302,7 @@ function taskForm(t) {
 <div data-for="fewDays fewWeeks hours"><label class="f"><span id="tnlabel">Every how many?</span><input id="tn" type="number" min="2" max="365" inputmode="numeric" value="${s.mode === 'hours' ? s.n : s.mode === 'weeks' ? Math.max(2, s.n) : s.mode === 'everyDays' && s.n > 2 ? s.n : s.mode === 'hours' ? 8 : 3}"></label></div>
 <div data-for="weekly fewWeeks">${select('twday', 'On which day?', WEEK.map((w, i) => [i, w]), wd)}</div>
 <div data-for="monthly">${field('tdate', 'On which date? (1 to 31)', s.date || +today().slice(8), 'type="number" min="1" max="31" inputmode="numeric"')}<p class="note" style="margin-top:6px">In a shorter month it happens on the last day.</p></div>
-<div data-for="daily everyOther days weekly fewWeeks monthly fewDays">${field('ttimes', 'At what time? Add more with commas', (s.times || ['08:00']).map(hmText).join(', '), 'placeholder="8:00 AM, 6:00 PM"')}</div>
+<div data-for="daily everyOther days weekly fewWeeks monthly fewDays">${field('ttimes', 'At what time? Add more with commas', (s.times || ['08:00']).map(hmField).join(', '), 'placeholder="8:00 AM, 6:00 PM"')}</div>
 <div data-for="everyOther fewDays fewWeeks"><label class="f">Starting from<input id="tstart" type="date" value="${s.start || today()}"></label></div>
 <div data-for="hours"><label class="f">First one today at<input id="tanchor" type="time" value="${s.anchor ? hm24(s.anchor) : '08:00'}"></label></div>
 <p class="note" id="tsum" style="margin-top:10px"></p>
@@ -294,7 +312,7 @@ ${field('tamount', 'Usual amount, dose or length', t.amount, 'maxlength="60" pla
 function readSched() {
   const h = val('tmode'), n = Math.round(+val('tn')), times = parseTimes(val('ttimes')), start = val('tstart') || today();
   if (h === 'anytime') return { mode: 'anytime' };
-  if (h === 'hours') { if (!(n >= 1 && n <= 24)) return 'Enter a number of hours from 1 to 24.'; const o = form.sched; return { mode: 'hours', n, anchor: o.mode === 'hours' && o.n === n && hm24(o.anchor) === val('tanchor') ? o.anchor : L.toMs(today(), val('tanchor') || '08:00', tz()) }; }
+  if (h === 'hours') { if (!(n >= 1 && n <= 24)) return 'Enter a number of hours from 1 to 24.'; const o = form.sched; if (o.mode === 'hours' && o.n === n && hm24(o.anchor) === val('tanchor')) return o; /* A changed schedule numbers its slots from a fresh base, so they never match old entries. */ return { mode: 'hours', n, anchor: L.toMs(today(), val('tanchor') || '08:00', tz()), base: Math.floor(now() / 1000) }; }
   if (!times) return 'Write times like 8:00 AM, 6:00 PM.';
   if (h === 'daily') return { mode: 'times', times, days: [0, 1, 2, 3, 4, 5, 6] };
   if (h === 'days') { const days = [0, 1, 2, 3, 4, 5, 6].filter(i => $('d' + i).checked); return days.length ? { mode: 'times', times, days } : 'Pick at least one day.'; }
@@ -310,7 +328,9 @@ const modes = () => { const m = $('tmode')?.value; if (!m) return; for (const e 
   if ($('tnlabel')) $('tnlabel').textContent = { fewDays: 'Every how many days?', fewWeeks: 'Every how many weeks?', hours: 'Every how many hours?' }[m] || 'Every how many?';
   const x = readSched(), sum = $('tsum'); if (sum) { sum.textContent = typeof x === 'string' ? '' : `Repeats ${schedText(x)}.${x.mode === 'anytime' ? '' : ` Next: ${nextText(x)}.`}`; } };
 const nextText = sch => { const n = L.nextSlot([{ id: 'preview', sched: sch, createdAt: now() }], now(), tz(), new Map()); return n ? `${dayWord(n.day)} at ${time(n.due)}` : 'none in the next year'; };
-function parseTimes(s) { const out = []; for (const x of s.split(',').map(y => y.trim()).filter(Boolean)) { const m = x.match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/i); if (!m) return null; let h = +m[1]; const mi = +(m[2] || 0), p = m[3]?.toLowerCase(); if (p && (h < 1 || h > 12)) return null; if (p) h = h % 12 + (p === 'p' ? 12 : 0); if (h > 23 || mi > 59) return null; out.push(`${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`); } return out.length ? [...new Set(out)].sort() : null; }
+// The time as this phone writes it, or 24-hour when the form couldn't read that back.
+const hmField = hm => { const x = hmText(hm); return parseTimes(x)?.[0] === hm ? x : hm; };
+function parseTimes(s) { const out = []; for (const x of s.split(',').map(y => y.trim()).filter(Boolean)) { const m = x.match(/^(\d{1,2})(?:\s*[:h]\s*(\d{2})|\s*h)?\s*([ap])?\.?m?\.?$/i); if (!m) return null; let h = +m[1]; const mi = +(m[2] || 0), p = m[3]?.toLowerCase(); if (p && (h < 1 || h > 12)) return null; if (p) h = h % 12 + (p === 'p' ? 12 : 0); if (h > 23 || mi > 59) return null; out.push(`${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`); } return out.length ? [...new Set(out)].sort() : null; }
 const link = id => `${location.origin}${location.pathname}#/t/${id}`;
 const qr = u => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); };
 function tagSheet(t) {
@@ -321,24 +341,26 @@ function printOut(html) { if (window.top !== window) return toast('This works on
 async function switchTo(hid) { await db.write([['set', `users/${S.user.uid}`, { hid, hids: S.meDoc.hids, name: S.meDoc.name }]]); }
 async function changeEntry(id, fn, kind) {
   const ev = randomId(20); await db.tx(async x => { const p = H('completions/' + id), c = await x.get(p); if (c?.status !== 'done') throw new Error('Someone has already changed this entry.'); const u = fn(c); x.update(p, { ...u, eventId: ev });
-    x.set(H('activity/' + ev), { slotId: id, kind, taskId: c.taskId, petId: c.petId, type: c.type, taskName: c.taskName, petName: c.petName, day: today(), by: S.user.uid, byName: me().name, amount: u.amount ?? '', note: kind === 'edit' ? `was: ${[c.amount, c.note].filter(Boolean).join(', ') || 'empty'}${u.note ? '; now: ' + u.note : ''}` : `originally by ${who(c.by)} at ${time(when(c))}`, reason: '', clientAt: null, at: SERVER }); });
+    x.set(H('activity/' + ev), { slotId: id, kind, taskId: c.taskId, petId: c.petId, type: c.type, taskName: c.taskName, petName: c.petName, day: c.day, by: S.user.uid, byName: me().name, amount: u.amount ?? '', note: kind === 'edit' ? `was: ${[c.amount, c.note].filter(Boolean).join(', ') || 'empty'}${u.note ? '; now: ' + u.note : ''}` : `originally by ${who(c.by)} at ${time(when(c))}`, reason: '', clientAt: null, at: SERVER }); });
 }
 
 // ---- Everything a button can do ----
 const A = {
   noop() {}, close: hide, tab(t) { if (S.tab === t) { $('view').scrollTo({ top: 0, behavior: 'smooth' }); return; } S.tab = t; render(); const v = $('view'); v.scrollTop = 0; v.classList.remove('tabin'); void v.offsetWidth; v.classList.add('tabin'); bar(); }, pet(p) { S.pet = p; render(); }, day(d) { S.day = d; render(); }, filt(f) { S.filt = f; render(); },
   async google() { try { await db.google(); } catch (e) { toast(memo(e)); } }, authmode() { S.authMode = S.authMode === 'in' ? 'up' : 'in'; render(); },
-  async auth() { if ((isDemo || S.authMode === 'up') && !need('name', 'Enter your name.')) return; if (!isDemo && (!need('email', 'Enter your email.') || !need('pw', 'Enter your password.'))) return; try { isDemo ? await db.signUp(val('name')) : S.authMode === 'up' ? await db.signUp(val('name'), val('email'), $('pw').value) : await db.signIn(val('email'), $('pw').value); } catch (e) { toast(memo(e)); } },
+  async auth() { if ((isDemo || S.authMode === 'up') && !need('name', 'Enter your name.')) return; if (!isDemo && (!need('email', 'Enter your email.') || !need('pw', 'Enter your password.'))) return; if (S.authMode === 'up') S.typedName = val('name'); try { isDemo ? await db.signUp(val('name')) : S.authMode === 'up' ? await db.signUp(val('name'), val('email'), $('pw').value) : await db.signIn(val('email'), $('pw').value); } catch (e) { toast(memo(e)); } },
   async forgot() { if (need('email', 'Enter your email first.')) attempt(() => db.reset(val('email')), 'If that account exists, a reset email is on its way.'); },
-  async signout() { hide(); stop(); S.hid = null; await db.signOut(); },
+  async signout() { hide(); await dropPush(); S.typedName = ''; stop(); S.hid = null; await db.signOut(); },
   async create() { if (!need('myname', 'Enter your name.') || !need('hname', 'Name your household.')) return; const hid = randomId(20), u = S.user.uid, name = val('myname'); S.onb = 'plan'; ls.set('onb', 'plan'); await attempt(async () => { /* The household must exist on the server before this phone starts following it. */ await db.write([['set', `households/${hid}`, { name: val('hname'), tz: Intl.DateTimeFormat().resolvedOptions().timeZone, ownerId: u, createdAt: SERVER }], ['set', `households/${hid}/members/${u}`, { name, photo: '', role: 'owner', accessUntil: null, joinedAt: SERVER }]]); await db.write([['set', `users/${u}`, { name, hid, hids: [...(S.meDoc?.hids || []), hid] }]]); }); },
+  nojoin() { ls.set('join', null); viewKey = ''; render(); },
   async join() {
+    let joined;
     if (!need('code', 'Enter your invitation code.') || ($('myname') && !need('myname', 'Enter your name.'))) return; const code = val('code').toUpperCase().replace(/[^A-Z0-9]/g, ''), u = S.user.uid, name = val('myname') || S.meDoc?.name || S.user.name;
-    const ok = await attempt(() => db.tx(async x => { const i = await x.get(`invites/${code}`); if (!i || i.usesLeft < 1 || i.expiresAt < now()) throw new Error('That code has expired or was already used. Ask for a new one.'); if (S.meDoc?.hids?.includes(i.hid)) throw new Error("You're already in that household.");
-      x.set(`households/${i.hid}/members/${u}`, { name, photo: '', role: i.role, accessUntil: i.accessUntil ? at(i.accessUntil) : null, inviteCode: code, joinedAt: SERVER }); x.update(`invites/${code}`, { usesLeft: i.usesLeft - 1 }); x.set(`users/${u}`, { name, hid: i.hid, hids: [...(S.meDoc?.hids || []), i.hid] }); })); if (ok) { ls.set('join', null); S.onb = ''; ls.set('onb', null); hide(); }
+    const ok = await attempt(() => db.tx(async x => { const i = await x.get(`invites/${code}`); if (!i || i.usesLeft < 1 || i.expiresAt < now()) throw new Error('That code has expired or was already used. Ask for a new one.'); if (S.meDoc?.hids?.includes(i.hid) && !(S.lost && S.hid === i.hid)) throw new Error("You're already in that household.");
+      x.set(`households/${i.hid}/members/${u}`, { name, photo: '', role: i.role, accessUntil: i.accessUntil ? at(i.accessUntil) : null, inviteCode: code, joinedAt: SERVER }); x.update(`invites/${code}`, { usesLeft: i.usesLeft - 1 }); x.set(`users/${u}`, { name, hid: i.hid, hids: [...(S.meDoc?.hids || []).filter(h => h !== i.hid), i.hid] }); joined = i.hid; })); if (ok) { if (S.lost) { S.lost = false; follow(joined); } ls.set('join', null); S.onb = ''; ls.set('onb', null); hide(); }
   },
   joinform() { show(`<h2>Join another household</h2>${field('code', 'Invitation code')}${btn('join', 'Join household', 'first')}${btn('close', 'Cancel', 'soft')}`); },
-  async forget() { S.lost = false; const hids = (S.meDoc?.hids || []).filter(h => h !== S.hid); S.hid = null; await db.write([['set', `users/${S.user.uid}`, { name: S.meDoc?.name || '', hid: hids[0] || '', hids }]]); }, switch: h => attempt(() => switchTo(h)),
+  async forget() { const kept = S.queue.filter(q => !mine(q)), n = S.queue.length - kept.length; if (n) { S.queue = kept; ls.set('queue', JSON.stringify(kept)); toast(`${n} entr${n === 1 ? 'y' : 'ies'} saved on this phone couldn't be shared.`); } S.lost = false; const hids = (S.meDoc?.hids || []).filter(h => h !== S.hid); S.hid = null; await db.write([['set', `users/${S.user.uid}`, { name: S.meDoc?.name || '', hid: hids[0] || '', hids }]]); }, switch: h => attempt(() => switchTo(h)),
   async firstpet() { if (need('pname', "Enter your pet's name.")) { S.onb = 'plan'; ls.set('onb', 'plan'); await attempt(() => db.write([['set', H('pets/' + randomId(20)), { ...blankPet, name: val('pname'), species: val('species'), createdAt: now() }]])); } },
   async saveplan() { const p = S.pets[0], ops = []; L.starter(p.species, today()).forEach((t, i) => { if ($('pl' + i).checked) { const s = { ...t.sched }; if (s.times) s.times = s.times.map((h, j) => $(`pl${i}t${j}`).value || h); ops.push(['set', H('tasks/' + randomId(20)), { ...blankTask, type: t.type, name: t.name, petId: p.id, sched: s, createdAt: now() }]); } }); if (!ops.length) return toast('Pick at least one thing to track.'); if (await attempt(() => db.write(ops))) { S.onb = 'tag'; ls.set('onb', 'tag'); render(); } },
   async firsttag() { const id = randomId(22), p = S.pets[0]; if (await attempt(() => db.write([['set', H('tags/' + id), { name: `${p.name}'s wristband`, taskIds: S.tasks.map(t => t.id), ask: false, createdAt: now() }]]))) { S.onb = 'invite'; ls.set('onb', 'invite'); render(); tagSheet({ id, name: `${p.name}'s wristband`, taskIds: S.tasks.map(t => t.id) }); } },
@@ -349,7 +371,8 @@ const A = {
   async pickall() { let n = 0; for (const s of Object.values(choices)) if (s.due !== null && s.task.type !== 'med') { if (!navigator.onLine && !isDemo) { await log(s); n++; continue; } try { await record(s); n++; } catch (e) { if (e.code !== 'already') return toast(memo(e)); } } hide(); toast(`${n} logged as ${me().name}.`); },
   doSlot() { const med = pendingSlot.task.type === 'med'; if (med && !$('sure')?.checked) return; if (med && !need('amount', 'Enter the dose you gave.')) return; log(pendingSlot, { amount: val('amount'), note: val('note'), confirmed: med }); },
   async undoLast() { if (await attempt(() => changeEntry(after.id, () => ({ status: 'undone' }), 'undo'), 'Undone. The history keeps a record.')) hide(); },
-  async wrong() { const t = S.lastTag; if (await attempt(() => changeEntry(after.id, () => ({ status: 'undone' }), 'undo'))) { const ts = S.tasks.filter(x => t.taskIds.includes(x.id) && x.active !== false); choose(L.agenda(ts, today(), tz(), S.done).filter(s => !isDone(s.id) && s.id !== after.id), ts.filter(x => x.sched.mode === 'anytime')); } },
+  other() { choose(others.slots || [], others.any); },
+  async wrong() { const t = S.lastTag; if (await attempt(() => changeEntry(after.id, () => ({ status: 'undone' }), 'undo'))) { const ts = S.tasks.filter(x => t.taskIds.includes(x.id) && x.active !== false); choose(L.agenda(ts, today(), tz(), S.done, now()).filter(s => !isDone(s.id) && s.id !== after.id), ts.filter(x => x.sched.mode === 'anytime')); } },
   extra(id) { const t = S.tasks.find(x => x.id === id), med = t.type === 'med'; pendingSlot = { task: t }; show(`<span class="ic big p">${ic(type(t.type).icon)}</span><h2>${med ? 'Record a dose already given' : t.type === 'feed' ? 'Record an additional feeding' : 'Record it again'}</h2><p>${med ? 'Use this only to write down a dose that was really given. PetSync never recommends another dose.' : esc(nextFeedText(t.petId))}</p>${select('why', 'Reason', [['', 'Choose a reason'], ...(med ? ['Vet instructions', 'Given outside the schedule'] : t.type === 'feed' ? ['First portion was too small', 'Food was spilled', 'Vet instructions', 'Other'] : ['Needed doing again', 'Other']).map(x => [x, x])], '')}${field('amount', med ? 'Dose given' : 'Amount', t.amount)}<label class="check"><input type="checkbox" id="xs">${med ? 'This dose was given, and I understand one is already recorded' : "I know it's already been done"}</label>${med ? hold('doextra', 'Hold to record', 'id="xgo" disabled') : btn('doextra', 'Record it', 'first', 'id="xgo" disabled')}${btn('close', 'Cancel', 'soft')}`); },
   doextra() { const t = pendingSlot.task; if (!val('why') || !$('xs').checked || (t.type === 'med' && !need('amount', 'Enter the dose.'))) return; if (!navigator.onLine && !isDemo) return toast('Connect first, then record it.'); S.lastTag = null; log({ id: `${t.id}_${today()}_x${randomId(8, 'abcdefghjkmnpqrstuvwxyz23456789')}`, task: t, day: today(), due: null }, { reason: val('why'), amount: val('amount'), confirmed: t.type === 'med' }); },
   history(t) { hide(); S.filt = t; S.person = 'all'; A.tab('activity'); },
@@ -365,11 +388,11 @@ const A = {
   async savetask() {
     if (!need('tname', 'Name the task.')) return; const s = readSched(); if (typeof s === 'string') return toast(s);
     const a = val('tassign'), assign = a.startsWith('p:') ? { mode: 'person', ids: [a.slice(2)] } : a === 'turns' ? { mode: 'turns', ids: S.members.filter(x => x.role !== 'sitter').map(x => x.id).sort() } : { mode: 'anyone', ids: [] }, id = form.id || randomId(20);
-    const t = { type: val('ttype'), name: val('tname'), petId: val('tpet') || form.petId, sched: s, amount: val('tamount'), note: val('tnote'), assign, active: true, createdAt: form.createdAt || now() }; const all = S.tags.length === 1 && !form.id ? S.tags[0] : null;
+    const t = { type: val('ttype'), name: val('tname'), petId: val('tpet') || form.petId, sched: s, amount: val('tamount'), note: val('tnote'), assign, active: true, createdAt: form.createdAt || now(), ...(form.from ? { from: form.from } : {}), covers: form.id ? L.coversAfterEdit(form, s, today(), tz(), S.done) : {} }; const all = S.tags.length === 1 && !form.id ? S.tags[0] : null;
     if (await attempt(() => db.write([['set', H('tasks/' + id), t], ...(all ? [['update', H('tags/' + all.id), { taskIds: [...all.taskIds, id] }]] : [])]), all ? `Saved, and added to “${all.name}”.` : 'Task saved.')) hide();
   },
   async deltask(id) { if (await attempt(() => db.write([['update', H('tasks/' + id), { active: false }]]), 'Task removed. Its history is kept.')) hide(); },
-  async retime(x) { const [id, hm, u] = x.split('|'), t = S.tasks.find(y => y.id === id); attempt(() => db.write([['update', H('tasks/' + id), { sched: { ...t.sched, times: [...new Set(t.sched.times.map(y => y === hm ? u : y))].sort() }, from: Math.max(now(), L.toMs(today(), u, tz()) + 2 * L.MIN) }]]), 'Schedule updated from the next one.'); }, skiptip(x) { const [id, hm, u] = x.split('|'); ls.set('tip.' + id + hm, u); render(); },
+  async retime(x) { const [id, hm, u] = x.split('|'), t = S.tasks.find(y => y.id === id), sched = { ...t.sched, times: [...new Set(t.sched.times.map(y => y === hm ? u : y))].sort() }; attempt(() => db.write([['update', H('tasks/' + id), { sched, covers: L.coversAfterEdit(t, sched, today(), tz(), S.done) }]]), 'Schedule updated.'); }, skiptip(x) { const [id, hm, u] = x.split('|'); ls.set('tip.' + id + hm, u); render(); },
   petform(id) { const p = petOf(id) || blankPet; form = p; show(`<h2>${p.id ? 'Edit ' + esc(p.name) : 'Add a pet'}</h2>${field('pname', 'Name', p.name, 'maxlength="40"')}<div class="two">${select('species', 'Species', ['Dog', 'Cat', 'Rabbit', 'Bird', 'Other'].map(x => [x, x]), p.species)}${field('breed', 'Breed', p.breed)}</div><label class="f">Birthday<input id="birthday" type="date" max="${today()}" value="${p.birthday}"></label>${area('feeding', 'Feeding instructions', p.feeding)}${area('allergies', 'Allergies', p.allergies)}${area('conditions', 'Medical conditions', p.conditions)}${area('vet', 'Vet name and phone', p.vet)}${area('emergency', 'Emergency contact', p.emergency)}${area('notes', 'Notes', p.notes)}${btn('savepet', 'Save', 'first')}${btn('close', 'Cancel', 'soft')}`); },
   async savepet() { if (!need('pname', 'Enter a name.')) return; const { id, ...old } = form, n = id || randomId(20), p = { ...old, name: val('pname'), createdAt: old.createdAt || now() }; for (const k of ['species', 'breed', 'birthday', 'feeding', 'allergies', 'conditions', 'vet', 'emergency', 'notes']) p[k] = val(k); if (await attempt(() => db.write([['set', H('pets/' + n), p]]), 'Saved.')) { S.pet = S.pets.length > 1 || !id ? n : S.pet; hide(); render(); } },
   health(k) { const p = petOf(S.pet) || S.pets[0]; form = p.id; show(`<h2>${k === 'weight' ? 'Record weight' : 'Add a health record'}</h2>${S.pets.length > 1 ? select('hpet', 'Pet', S.pets.map(x => [x.id, x.name]), p.id) : ''}${k === 'weight' ? `<div class="two">${field('hval', 'Weight', '', 'type="number" step="0.1" min="0" inputmode="decimal"')}${select('hunit', 'Unit', [['lb', 'lb'], ['kg', 'kg']], S.health.filter(x => x.kind === 'weight').at(-1)?.unit || (/^en-US/.test(navigator.language) ? 'lb' : 'kg'))}</div>` : select('hkind', 'Type', [['vaccine', 'Vaccination'], ['visit', 'Vet visit'], ['note', 'Note or symptom']], k) + field('htitle', 'What was it?') + area('hnote', 'Details')}<label class="f">Date<input id="hdate" type="date" value="${today()}"></label>${k === 'weight' ? '' : '<label class="f">Next due (optional)<input id="hnext" type="date"></label>'}${btn('savehealth:' + k, 'Save', 'first')}${btn('close', 'Cancel', 'soft')}`); },
@@ -395,7 +418,7 @@ const A = {
     if (await attempt(subscribe, 'Notifications are on for this phone.')) render(true);
   },
   async pushtest() { const reg = await navigator.serviceWorker.ready; await reg.showNotification('PetSync', { body: 'Notifications are working on this phone.', icon: 'icons/icon-192.png', tag: 'local-test' }); toast('Sent. Check your notifications.'); },
-  async pushoff() { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (await attempt(async () => { await db.write([['delete', H('push/' + deviceId())]]); await sub?.unsubscribe(); }, 'Notifications are off for this phone.')) { N.state = 'off'; render(true); } },
+  async pushoff() { /* The browser sign-up stays, because another household on this phone may use it. */ if (await attempt(() => db.write([['delete', H('push/' + deviceId())]]), 'Notifications are off for this phone.')) { N.state = 'off'; render(true); } },
   async pushall() { if (await attempt(() => db.write([['set', H('outbox/' + randomId(16)), { kind: 'test', by: S.user.uid, byName: me().name, at: SERVER }]]), 'Test queued. Phones with notifications on usually get it within 5 to 10 minutes.')) render(true); },
   copy(u) { const f = () => toast("Couldn't copy. Press and hold the text instead."); navigator.clipboard ? navigator.clipboard.writeText(u).then(() => toast('Copied.'), f) : f(); }
 };
@@ -442,9 +465,9 @@ document.addEventListener('keydown', e => {
 
 // ---- Start ----
 theme(); $('fab').innerHTML = ic('plus'); readHash();
-addEventListener('hashchange', () => { readHash(); if (ready()) checkTap(); else { viewKey = ''; render(); } });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ready()) { tick(); checkTap(); flush(); if (N.state !== 'on') N.state = 'unknown'; } });
-for (const n of ['online', 'offline']) addEventListener(n, () => { render(); flush(); });
+addEventListener('hashchange', () => { readHash(); if (canTap()) checkTap(); else { viewKey = ''; render(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (ready()) tick(); if (canTap()) checkTap(); if (ready()) flush(); if (N.state !== 'on') N.state = 'unknown'; } });
+for (const n of ['online', 'offline']) addEventListener(n, () => changed());
 function tick() { if (!S.hid || !ready()) return; if (watchedDay !== today()) { S.day = null; return follow(S.hid); } if (me()?.accessUntil && me().accessUntil < now()) { stop(); S.lost = true; } if (!sheetOpen() && !$('view').contains(document.activeElement)) render(); }
 setInterval(tick, 30000);
 (async () => {
