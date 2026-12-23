@@ -1,11 +1,12 @@
 // Decides which notifications to send. No network here, so it can be tested on its own.
 import { agenda, dayKey, missedIds, addDays } from '../js/logic.js';
 
-export const SOON = 12 * 60000, DUE_NOW = 10 * 60000, OVERDUE_AFTER = 60 * 60000, GIVE_UP_AFTER = 6 * 3600000;
+// Checks run every 5 minutes, a few seconds past the mark, so 6.5 lands the heads-up at 5 minutes for times like 6:00 or 6:30.
+export const SOON = 6.5 * 60000, DUE_NOW = 10 * 60000, OVERDUE_AFTER = 60 * 60000, GIVE_UP_AFTER = 6 * 3600000;
 export const firstDay = (now, tz) => addDays(dayKey(now, tz), -6);
 
 // Two notifications per scheduled task, each sent once:
-//  - "soon": about 10 minutes before (or "due now" if the job ran a little late)
+//  - "soon": about 5 minutes before (or "due now" if the job ran a little late)
 //  - "late": 1 hour after, only if nobody has logged it
 export function reminders({ tasks, done, now, tz, notified, members }) {
   const today = dayKey(now, tz), live = tasks.filter(t => t.active !== false);

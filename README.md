@@ -57,7 +57,7 @@ To make a tag ask first every time, turn on **Ask me before saving each tap** fo
 
 ## Part 5: Notifications (optional, free)
 
-A free job on Cloudflare checks every 5 minutes. For every phone with notifications on, it sends a heads-up about 10 minutes before each scheduled task, and an overdue reminder 1 hour after if nobody has logged it. Done tasks are skipped, each notification is sent once, and overdue reminders stop after 6 hours. It also sends **Send a test to everyone** requests.
+A free job on Cloudflare checks every 5 minutes. For every phone with notifications on, it sends a heads-up about 5 minutes before each scheduled task, and an overdue reminder 1 hour after if nobody has logged it. Done tasks are skipped, each notification is sent once, and overdue reminders stop after 6 hours. It also sends **Send a test to everyone** requests.
 
 1. **Update the rules.** In Firebase, open Firestore > Rules, paste the newest `firestore.rules` and press Publish.
 2. **Get the Firebase key.** In Firebase, open the gear > Project settings > **Service accounts** and press **Generate new private key**. A file downloads.
@@ -74,7 +74,7 @@ Never paste the Firebase key into a chat, an email or any file in the repository
 
 **Cost:** $0. Firebase stays on the Spark plan with no payment card, so it can't charge you. If a daily limit is reached, it pauses until the next day. Cloudflare's Workers Free plan also stops instead of charging, and starts again at midnight UTC. The job runs 288 times a day out of 100,000 allowed.
 
-**Timing:** a heads-up for a task on a 5-minute mark, such as 6:00 or 6:30, goes out about 10 minutes before. Other times can be a couple of minutes either side.
+**Timing:** a heads-up for a task on a 5-minute mark, such as 6:00 or 6:30, goes out about 5 minutes before. Other times can be a couple of minutes either side.
 
 ## Good to know
 
