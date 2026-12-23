@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function memberPath(hid) { return /databases/$(db)/documents/households/$(hid)/members/$(request.auth.uid); }
+    function me(hid) { return get(memberPath(hid)).data; }
+    // A pet sitter's access ends by itself when accessUntil passes.
+    function active(hid) {
+      return signedIn() && exists(memberPath(hid)) && (me(hid).accessUntil == null || me(hid).accessUntil > request.time);
+    }
+    function admin(hid) { return active(hid) && me(hid).role in ['owner', 'admin']; }
+    function family(hid) { return active(hid) && me(hid).role != 'sitter'; }
+
+    match /users/{id} {
+      allow read, write: if signedIn() && id == uid();
+    }
+
+    // A code can be looked up only by someone who already has it. Codes can't be listed.
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if admin(request.resource.data.hid)
+        && request.resource.data.role in ['admin', 'member', 'sitter']
+        && (request.resource.data.role != 'admin' || me(request.resource.data.hid).role == 'owner')
+        && request.resource.data.usesLeft == 1
+        && request.resource.data.expiresAt <= request.time + duration.value(8, 'd');
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usesLeft'])
+        && resource.data.usesLeft > 0
+        && request.resource.data.usesLeft == resource.data.usesLeft - 1
+        && existsAfter(memberPath(resource.data.hid));
+      allow delete: if admin(resource.data.hid);
+    }
+
+    match /households/{hid} {
+      allow get: if active(hid);
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.ownerId == uid();
+      allow update: if admin(hid) && request.resource.data.ownerId == resource.data.ownerId;
+      allow delete: if false;
+
+      match /members/{id} {
+        function invite() { return get(/databases/$(db)/documents/invites/$(request.resource.data.inviteCode)).data; }
+        function inviteAfter() { return getAfter(/databases/$(db)/documents/invites/$(request.resource.data.inviteCode)).data; }
+        function foundsHousehold() {
+          return !exists(/databases/$(db)/documents/households/$(hid))
+            && getAfter(/databases/$(db)/documents/households/$(hid)).data.ownerId == uid()
+            && request.resource.data.role == 'owner' && request.resource.data.accessUntil == null;
+        }
+        function joinsByInvite() {
+          return invite().hid == hid && invite().expiresAt > request.time && invite().usesLeft > 0
+            && inviteAfter().usesLeft == invite().usesLeft - 1
+            && request.resource.data.role == invite().role
+            && request.resource.data.accessUntil == invite().accessUntil;
+        }
+        allow read: if active(hid);
+        allow create: if signedIn() && id == uid() && (foundsHousehold() || joinsByInvite());
+        // People edit their own name and photo. Admins change roles. Nobody changes the owner.
+        allow update: if (active(hid) && id == uid() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'photo']))
+          || (admin(hid) && resource.data.role != 'owner'
+              && (me(hid).role == 'owner' || (resource.data.role != 'admin' && request.resource.data.role != 'admin'))
+              && request.resource.data.role in ['admin', 'member', 'sitter']
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'accessUntil']));
+        allow delete: if resource.data.role != 'owner' && active(hid)
+          && (id == uid() || me(hid).role == 'owner' || (admin(hid) && resource.data.role != 'admin'));
+      }
+
+      match /pets/{id} { allow read: if active(hid); allow write: if admin(hid); }
+      match /tasks/{id} { allow read: if active(hid); allow write: if admin(hid); }
+      match /tags/{id} { allow read: if active(hid); allow write: if admin(hid); }
+      match /health/{id} { allow read, write: if family(hid); }
+
+      // One document per scheduled slot. Because the ID is fixed, a slot can be completed only once.
+      match /completions/{id} {
+        function task() { return get(/databases/$(db)/documents/households/$(hid)/tasks/$(request.resource.data.taskId)).data; }
+        function isExtraId() { return id.matches('.*_x[a-z0-9]+$'); }
+        function validDone() {
+          let d = request.resource.data;
+          return d.status == 'done' && d.by == uid() && d.at == request.time
+            && id.matches(d.taskId + '_(i[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}_([0-9]{4}|a[0-9]+|x[a-z0-9]+))$')
+            && d.type == task().type && d.petId == task().petId
+            && d.extra == isExtraId()
+            && (!d.extra || (d.reason is string && d.reason.size() > 0))
+            && (d.type != 'med' || (d.confirmed == true && d.clientAt == null && (!d.extra || admin(hid))));
+        }
+        function hasHistory() {
+          return existsAfter(/databases/$(db)/documents/households/$(hid)/activity/$(request.resource.data.eventId))
+            && !exists(/databases/$(db)/documents/households/$(hid)/activity/$(request.resource.data.eventId));
+        }
+        function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+        allow read: if active(hid);
+        allow create: if active(hid) && validDone() && hasHistory();
+        allow update: if active(hid) && hasHistory() && (
+          (resource.data.status == 'undone' && validDone())
+          || (resource.data.status == 'done' && (resource.data.by == uid() || admin(hid))
+              && ((request.resource.data.status == 'undone' && changed().hasOnly(['status', 'eventId']))
+                  || changed().hasOnly(['amount', 'note', 'eventId']))));
+        allow delete: if false;
+      }
+
+      // The history can be added to, never rewritten.
+      match /activity/{id} {
+        allow read: if active(hid);
+        allow create: if active(hid) && request.resource.data.by == uid() && request.resource.data.at == request.time
+          && request.resource.data.kind in ['done', 'extra', 'undo', 'edit'];
+        allow update, delete: if false;
+      }
+    }
+  }
+}
