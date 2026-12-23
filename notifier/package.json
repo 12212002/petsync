@@ -1,0 +1,8 @@
+{
+  "name": "petsync-notifier",
+  "private": true,
+  "type": "module",
+  "description": "Sends PetSync notifications. Runs on GitHub Actions.",
+  "scripts": { "start": "node send.mjs" },
+  "dependencies": { "firebase-admin": "^13.0.0", "web-push": "^3.6.7" }
+}

@@ -12,6 +12,12 @@ service cloud.firestore {
     function admin(hid) { return active(hid) && me(hid).role in ['owner', 'admin']; }
     function family(hid) { return active(hid) && me(hid).role != 'sitter'; }
 
+    // Written only by the notification job. Holds the public key phones use to sign up.
+    match /config/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
     match /users/{id} {
       allow read, write: if signedIn() && id == uid();
     }
@@ -98,6 +104,23 @@ service cloud.firestore {
                   || changed().hasOnly(['amount', 'note', 'eventId']))));
         allow delete: if false;
       }
+
+      // One entry per phone that has turned notifications on.
+      match /push/{id} {
+        allow read: if active(hid) && (admin(hid) || resource.data.uid == uid());
+        allow create, update: if active(hid) && request.resource.data.uid == uid();
+        allow delete: if active(hid) && (resource.data.uid == uid() || admin(hid));
+      }
+
+      // A request to send a test notification to everyone. The notification job sends it and deletes it.
+      match /outbox/{id} {
+        allow create: if admin(hid) && request.resource.data.by == uid() && request.resource.data.kind == 'test' && request.resource.data.at == request.time;
+        allow read: if admin(hid);
+        allow update, delete: if false;
+      }
+
+      // Used only by the notification job, so a reminder is sent once.
+      match /notified/{id} { allow read, write: if false; }
 
       // The history can be added to, never rewritten.
       match /activity/{id} {

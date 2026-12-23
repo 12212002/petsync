@@ -192,9 +192,44 @@ ${hidden ? btn('toggleundone', S.showUndone ? 'Hide undone entries' : `Show ${hi
   },
   settings() {
     const R = { owner: 'Owner', admin: 'Administrator', member: 'Member', sitter: 'Pet sitter' }, th = ls.get('theme') || 'auto', others = (S.meDoc?.hids || []).filter(h => h !== S.hid);
-    return `<div class="top"><h2>Settings</h2><p>${esc(S.house?.name)}</p></div><div class="pad"><h2>This phone</h2><button type="button" class="task" data-a="myself">${face(me())}<span class="g"><b>${esc(me()?.name)}</b><small>Taps from this phone are logged as you</small></span></button></div><div class="pad"><h2>Household</h2><div class="list">${S.members.map(m => `<button type="button" class="task" data-a="member:${m.id}">${face(m)}<span class="g"><b>${esc(m.name)}</b><small>${R[m.role]}${m.accessUntil ? `, ${m.accessUntil < now() ? 'ended' : 'until'} ${dayWord(L.dayKey(m.accessUntil, tz()))} ${time(m.accessUntil)}` : ''}</small></span></button>`).join('')}</div>${admin() ? btn('invite', 'Invite someone') + btn('houseform', 'Household name and time zone', 'soft') : ''}</div><div class="pad"><h2>Tags and QR codes</h2><div class="list">${S.tags.map(t => `<button type="button" class="task" data-a="tag:${t.id}"><span class="ic">${ic('tag')}</span><span class="g"><b>${esc(t.name)}</b><small>${esc(t.taskIds.map(i => S.tasks.find(x => x.id === i)?.name).filter(Boolean).join(', ') || 'No tasks yet')}</small></span></button>`).join('') || '<p>No tags yet.</p>'}</div>${admin() ? btn('tagform:', 'Add a tag', 'first') : ''}</div>${admin() ? `<div class="pad"><h2>Tasks</h2><div class="list">${S.tasks.filter(t => t.active !== false).map(t => `<button type="button" class="task" data-a="task:${t.id}"><span class="ic">${ic(type(t.type).icon)}</span><span class="g"><b>${esc(t.name)}</b><small>${esc(petName(t.petId))}, ${esc(schedText(t.sched))}</small></span></button>`).join('')}</div>${btn('newtask', 'Add a task')}</div>` : ''}<div class="pad"><h2>Appearance</h2>${select('theme', 'Theme', [['auto', 'Match this device'], ['light', 'Light'], ['dark', 'Dark']], th)}</div><div class="pad"><h2>Account</h2>${others.length ? others.map((h, i) => btn('switch:' + h, others.length > 1 ? `Switch to household ${i + 2}` : 'Switch household', 'soft')).join('') : ''}${btn('joinform', 'Join another household', 'soft')}${role() !== 'owner' ? btn('leave', 'Leave this household', 'soft') : ''}${btn('signout', 'Sign out of this phone', 'soft')}</div>`;
+    return `<div class="top"><h2>Settings</h2><p>${esc(S.house?.name)}</p></div><div class="pad"><h2>This phone</h2><button type="button" class="task" data-a="myself">${face(me())}<span class="g"><b>${esc(me()?.name)}</b><small>Taps from this phone are logged as you</small></span></button></div><div class="pad"><h2>Household</h2><div class="list">${S.members.map(m => `<button type="button" class="task" data-a="member:${m.id}">${face(m)}<span class="g"><b>${esc(m.name)}</b><small>${R[m.role]}${m.accessUntil ? `, ${m.accessUntil < now() ? 'ended' : 'until'} ${dayWord(L.dayKey(m.accessUntil, tz()))} ${time(m.accessUntil)}` : ''}</small></span></button>`).join('')}</div>${admin() ? btn('invite', 'Invite someone') + btn('houseform', 'Household name and time zone', 'soft') : ''}</div><div class="pad"><h2>Tags and QR codes</h2><div class="list">${S.tags.map(t => `<button type="button" class="task" data-a="tag:${t.id}"><span class="ic">${ic('tag')}</span><span class="g"><b>${esc(t.name)}</b><small>${esc(t.taskIds.map(i => S.tasks.find(x => x.id === i)?.name).filter(Boolean).join(', ') || 'No tasks yet')}</small></span></button>`).join('') || '<p>No tags yet.</p>'}</div>${admin() ? btn('tagform:', 'Add a tag', 'first') : ''}</div>${admin() ? `<div class="pad"><h2>Tasks</h2><div class="list">${S.tasks.filter(t => t.active !== false).map(t => `<button type="button" class="task" data-a="task:${t.id}"><span class="ic">${ic(type(t.type).icon)}</span><span class="g"><b>${esc(t.name)}</b><small>${esc(petName(t.petId))}, ${esc(schedText(t.sched))}</small></span></button>`).join('')}</div>${btn('newtask', 'Add a task')}</div>` : ''}<div class="pad"><h2>Notifications</h2>${notifyCard()}</div><div class="pad"><h2>Appearance</h2>${select('theme', 'Theme', [['auto', 'Match this device'], ['light', 'Light'], ['dark', 'Dark']], th)}</div><div class="pad"><h2>Account</h2>${others.length ? others.map((h, i) => btn('switch:' + h, others.length > 1 ? `Switch to household ${i + 2}` : 'Switch household', 'soft')).join('') : ''}${btn('joinform', 'Join another household', 'soft')}${role() !== 'owner' ? btn('leave', 'Leave this household', 'soft') : ''}${btn('signout', 'Sign out of this phone', 'soft')}</div>`;
   }
 };
+// ---- Notifications ----
+const N = { state: 'unknown', key: null };
+const canPush = () => !isDemo && window.top === window && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const deviceId = () => { let d = ls.get('device'); if (!d) { d = randomId(16); ls.set('device', d); } return d; };
+const b64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+async function checkPush() {
+  if (!canPush()) { N.state = isDemo ? 'demo' : isIOS() && !standalone() ? 'ios-browser' : 'unsupported'; return; }
+  if (Notification.permission === 'denied') { N.state = 'denied'; return; }
+  try { const c = await db.get('config/push'); N.key = c?.vapidPublicKey || null; } catch { N.key = null; }
+  const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+  // If the key changed, sign up again with the new one.
+  if (sub && N.key && ls.get('pushkey') !== N.key && Notification.permission === 'granted') { await sub.unsubscribe(); return subscribe(); }
+  N.state = sub && Notification.permission === 'granted' ? 'on' : N.key ? 'off' : 'waiting';
+}
+async function subscribe() {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(N.key) });
+  await db.write([['set', H('push/' + deviceId()), { uid: S.user.uid, name: me().name, sub: JSON.stringify(sub), device: isIOS() ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer', createdAt: SERVER }]]);
+  ls.set('pushkey', N.key); N.state = 'on';
+}
+function notifyCard() {
+  if (N.state === 'unknown') { checkPush().then(() => { if (S.tab === 'settings') render(true); }); }
+  const msg = {
+    demo: 'Notifications work once PetSync is connected to Firebase.',
+    'ios-browser': 'On iPhone, notifications only work in the Home Screen app. In Safari, tap Share, then Add to Home Screen. Open PetSync from that icon and come back here.',
+    unsupported: "This browser can't show notifications from websites.",
+    denied: 'Notifications are blocked for PetSync. Turn them on in your phone settings, then come back here.',
+    waiting: "Notifications aren't set up yet. Once the household owner finishes setup on GitHub, a button appears here within about 10 minutes.",
+    off: 'Get a notification when a task is overdue and nobody has logged it.',
+    on: "On for this phone. You'll get a notification when a task is about 30 minutes overdue and nobody has logged it."
+  }[N.state] || 'Checking…';
+  return `<div class="card"><p>${msg}</p>${N.state === 'off' ? btn('pushon', 'Turn on notifications', 'first') : ''}${N.state === 'on' ? btn('pushtest', 'Test on this phone', 'first') + btn('pushoff', 'Turn off on this phone', 'soft') : ''}${role() === 'owner' && !isDemo ? btn('pushall', 'Send a test to everyone', N.state === 'on' ? 'soft' : 'first') + '<p class="note" style="margin-top:8px">Goes to every phone that has notifications turned on, within about 10 to 20 minutes.</p>' : ''}</div>`;
+}
 const face = m => m?.photo ? `<img class="avatar" src="${esc(m.photo)}" alt="">` : `<span class="ic num" aria-hidden="true">${esc((m?.name || '?')[0].toUpperCase())}</span>`;
 const schedText = s => { const at = () => ` at ${s.times.map(hmText).join(' and ')}`, nth = d => d + (d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th');
   return s.mode === 'anytime' ? 'whenever it happens' : s.mode === 'hours' ? `every ${s.n} hours` : s.mode === 'everyDays' ? (s.n === 2 ? 'every other day' : `every ${s.n} days`) + at() : s.mode === 'weeks' ? `${s.n === 1 ? 'every' : `every ${s.n} weeks on`} ${WEEK[s.day]}${at()}` : s.mode === 'monthly' ? `every month on the ${nth(s.date)}${at()}` : s.days.length === 7 ? 'every day' + at() : s.days.length === 6 ? `every day except ${WEEK[[0, 1, 2, 3, 4, 5, 6].find(d => !s.days.includes(d))]}` + at() : s.days.length === 5 && !s.days.includes(0) && !s.days.includes(6) ? 'weekdays' + at() : s.days.length === 2 && s.days.includes(0) && s.days.includes(6) ? 'weekends' + at() : 'every ' + s.days.map(d => WEEK[d].slice(0, 3)).join(', ') + at(); };
@@ -354,6 +389,14 @@ const A = {
   async savetag() { if (!need('gname', 'Name the tag.')) return; const ids = [...document.querySelectorAll('.gt:checked')].map(x => x.value); if (!ids.length) return toast('Choose at least one task.'); const id = form.id || randomId(22), t = { name: val('gname'), taskIds: ids, ask: $('gask').checked, createdAt: form.createdAt || now() }; if (await attempt(() => db.write([['set', H('tags/' + id), t]]))) tagSheet({ ...t, id }); }, async deltag(id) { if (await attempt(() => db.write([['delete', H('tags/' + id)]]), 'Tag turned off. Tapping it now does nothing.')) hide(); },
   printqr(id) { const t = S.tags.find(x => x.id === id); printOut(`<h1>${esc(t.name)}</h1>${qr(link(id))}<p>Scan to log it in PetSync.</p>`); }, saveqr(id) { download('petsync-qr.svg', qr(link(id)).replace('<svg ', '<svg style="background:#fff" '), 'image/svg+xml'); },
   ics() { download('petsync.ics', L.calendar(S.tasks, S.pets, tz(), now()), 'text/calendar'); },
+  async pushon() {
+    if (!N.key) return toast("Setup isn't finished yet.");
+    const p = await Notification.requestPermission(); if (p !== 'granted') { N.state = p === 'denied' ? 'denied' : 'off'; render(true); return toast('Notifications were not allowed.'); }
+    if (await attempt(subscribe, 'Notifications are on for this phone.')) render(true);
+  },
+  async pushtest() { const reg = await navigator.serviceWorker.ready; await reg.showNotification('PetSync', { body: 'Notifications are working on this phone.', icon: 'icons/icon-192.png', tag: 'local-test' }); toast('Sent. Check your notifications.'); },
+  async pushoff() { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (await attempt(async () => { await db.write([['delete', H('push/' + deviceId())]]); await sub?.unsubscribe(); }, 'Notifications are off for this phone.')) { N.state = 'off'; render(true); } },
+  async pushall() { if (await attempt(() => db.write([['set', H('outbox/' + randomId(16)), { kind: 'test', by: S.user.uid, byName: me().name, at: SERVER }]]), 'Test queued. Phones with notifications on get it within about 10 to 20 minutes.')) render(true); },
   copy(u) { const f = () => toast("Couldn't copy. Press and hold the text instead."); navigator.clipboard ? navigator.clipboard.writeText(u).then(() => toast('Copied.'), f) : f(); }
 };
 const blankPet = { name: '', photo: '', species: 'Dog', breed: '', birthday: '', feeding: '', allergies: '', conditions: '', vet: '', emergency: '', notes: '' };
@@ -400,7 +443,7 @@ document.addEventListener('keydown', e => {
 // ---- Start ----
 theme(); $('fab').innerHTML = ic('plus'); readHash();
 addEventListener('hashchange', () => { readHash(); if (ready()) checkTap(); else { viewKey = ''; render(); } });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ready()) { tick(); checkTap(); flush(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ready()) { tick(); checkTap(); flush(); if (N.state !== 'on') N.state = 'unknown'; } });
 for (const n of ['online', 'offline']) addEventListener(n, () => { render(); flush(); });
 function tick() { if (!S.hid || !ready()) return; if (watchedDay !== today()) { S.day = null; return follow(S.hid); } if (me()?.accessUntil && me().accessUntil < now()) { stop(); S.lost = true; } if (!sheetOpen() && !$('view').contains(document.activeElement)) render(); }
 setInterval(tick, 30000);

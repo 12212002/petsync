@@ -53,10 +53,26 @@ One tag per place works best. A tag on the food container that only logs feeding
 
 To make a tag ask first every time, turn on **Ask me before saving each tap** for that tag.
 
+## Part 5: Notifications (optional, free)
+
+A free job on your GitHub repository checks every 10 minutes. It sends **Send a test to everyone** requests, and a reminder when a scheduled task is about 30 minutes overdue and nobody has logged it. Each reminder is sent once and stops after 6 hours.
+
+1. **Update the rules.** In Firebase, open Firestore > Rules, paste the newest `firestore.rules` and press Publish.
+2. **Get the Firebase key.** In Firebase, open the gear > Project settings > **Service accounts** and press **Generate new private key**. A file downloads.
+3. **Give it to GitHub.** In your `petsync` repository, open Settings > **Secrets and variables** > **Actions** > **New repository secret**. Name it `FIREBASE_SERVICE_ACCOUNT`, paste the **whole** contents of the downloaded file and press **Add secret**. Then delete the downloaded file.
+4. **Start it once.** Open the **Actions** tab. If GitHub asks, allow workflows. Open **PetSync notifications** and press **Run workflow**.
+5. **Turn it on for each phone.** On iPhone, add PetSync to the Home Screen and open it from there. In Settings > Notifications, press **Turn on notifications**.
+
+Never paste the Firebase key into a chat, an email or any file in the repository. It gives full access to your database. If it ever leaks, delete it under Service accounts and make a new one.
+
+**Cost:** $0. Firebase stays on the Spark plan with no payment card, so it can't charge you. If a daily limit is reached, it pauses until the next day. GitHub Actions is free for public repositories. Each run is capped at 5 minutes and runs never overlap.
+
+**Timing:** GitHub can start scheduled runs several minutes late, especially at busy times. GitHub also pauses scheduled runs in a repository with no changes for 60 days; press Run workflow to restart them.
+
 ## Good to know
 
 - **iPhone sign-in:** taps open in Safari, so sign in there. The Home Screen app keeps a separate sign-in. Safari can forget a website that nobody has touched for seven days of use, so press **Done** after a tap now and then.
-- **Reminders:** open **Schedule > Add reminders to my phone calendar**. The calendar doesn't know when a task is already done. If you change the schedule, delete the old events and export again.
+- **Calendar reminders:** open **Schedule > Add reminders to my phone calendar**. The calendar doesn't know when a task is already done. If you change the schedule, delete the old events and export again.
 - **Free limits:** if the daily database limit is ever reached, saving stops until it resets. You are not charged.
 - **Selling PetSync:** GitHub Pages doesn't allow paid software services. Move to another host before charging anyone.
 
