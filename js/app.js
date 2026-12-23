@@ -196,7 +196,8 @@ ${hidden ? btn('toggleundone', S.showUndone ? 'Hide undone entries' : `Show ${hi
   }
 };
 const face = m => m?.photo ? `<img class="avatar" src="${esc(m.photo)}" alt="">` : `<span class="ic num" aria-hidden="true">${esc((m?.name || '?')[0].toUpperCase())}</span>`;
-const schedText = s => s.mode === 'anytime' ? 'any time' : s.mode === 'hours' ? `every ${s.n} hours` : s.mode === 'everyDays' ? `every ${s.n} days at ${hmText(s.times[0])}` : `${s.times.map(hmText).join(' and ')}${s.days.length < 7 ? ', ' + s.days.map(d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(' ') : ''}`;
+const schedText = s => { const at = () => ` at ${s.times.map(hmText).join(' and ')}`, nth = d => d + (d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th');
+  return s.mode === 'anytime' ? 'whenever it happens' : s.mode === 'hours' ? `every ${s.n} hours` : s.mode === 'everyDays' ? (s.n === 2 ? 'every other day' : `every ${s.n} days`) + at() : s.mode === 'weeks' ? `${s.n === 1 ? 'every' : `every ${s.n} weeks on`} ${WEEK[s.day]}${at()}` : s.mode === 'monthly' ? `every month on the ${nth(s.date)}${at()}` : s.days.length === 7 ? 'every day' + at() : s.days.length === 6 ? `every day except ${WEEK[[0, 1, 2, 3, 4, 5, 6].find(d => !s.days.includes(d))]}` + at() : s.days.length === 5 && !s.days.includes(0) && !s.days.includes(6) ? 'weekdays' + at() : s.days.length === 2 && s.days.includes(0) && s.days.includes(6) ? 'weekends' + at() : 'every ' + s.days.map(d => WEEK[d].slice(0, 3)).join(', ') + at(); };
 function chart(w) {
   if (!w.length) return '<p class="note">Add the first weight to start a chart.</p>'; const l = w.slice(-12), last = l.at(-1);
   if (l.length < 2) return `<p><b class="num" style="font-size:28px">${esc(last.value)} ${esc(last.unit)}</b> on ${dateText(last.date, { month: 'short', day: 'numeric' })}</p>`;
@@ -237,15 +238,43 @@ function theme() { const t = ls.get('theme'); t && t !== 'auto' ? document.docum
 
 // ---- Forms ----
 const val = id => $(id)?.value.trim() ?? '', need = (id, m) => { if (val(id)) return true; $(id)?.focus(); toast(m); return false; };
+// Friendly choices on top, stored as a few simple schedule kinds underneath.
+const HOW = [['daily', 'Every day'], ['everyOther', 'Every other day'], ['days', 'On certain days of the week'], ['weekly', 'Once a week'], ['fewWeeks', 'Every few weeks'], ['monthly', 'Once a month'], ['fewDays', 'Every few days'], ['hours', 'Every few hours'], ['anytime', 'Whenever it happens']];
+const howOf = s => s.mode === 'times' ? (s.days.length === 7 ? 'daily' : 'days') : s.mode === 'everyDays' ? (s.n === 2 ? 'everyOther' : 'fewDays') : s.mode === 'weeks' ? (s.n === 1 ? 'weekly' : 'fewWeeks') : s.mode;
+const WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 function taskForm(t) {
-  const s = t.sched, D = ['S', 'M', 'T', 'W', 'T', 'F', 'S'], F = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], a = t.assign || { mode: 'anyone', ids: [] };
-  form = t; show(`<h2>${t.id ? 'Edit task' : 'New task'}</h2>${select('ttype', 'What is it?', Object.entries(L.TYPES).map(([k, v]) => [k, v.name]), t.type)}${field('tname', 'Name', t.name, 'maxlength="50"')}${S.pets.length > 1 ? select('tpet', 'Pet', S.pets.map(p => [p.id, p.name]), t.petId) : ''}${select('tmode', 'How often?', [['times', 'Set times on chosen days'], ['everyDays', 'Every so many days'], ['hours', 'Every so many hours'], ['anytime', 'Whenever it happens']], s.mode)}
-<div data-for="times everyDays">${field('ttimes', 'Times, separated by commas', (s.times || ['08:00']).map(hmText).join(', '), 'placeholder="8:00 AM, 6:00 PM"')}</div><div data-for="times"><div class="days">${D.map((d, i) => `<label><input type="checkbox" id="d${i}" aria-label="${F[i]}" ${(s.days || [0, 1, 2, 3, 4, 5, 6]).includes(i) ? 'checked' : ''}><span>${d}</span></label>`).join('')}</div></div><div data-for="everyDays hours">${field('tn', 'Every how many?', s.n || (s.mode === 'hours' ? 8 : 7), 'type="number" min="1" max="365" inputmode="numeric"')}</div><div data-for="everyDays"><label class="f">Starting<input id="tstart" type="date" value="${s.start || today()}"></label></div><div data-for="hours"><label class="f">First one today at<input id="tanchor" type="time" value="${s.anchor ? hm24(s.anchor) : '08:00'}"></label></div>
+  const s = t.sched, D = ['S', 'M', 'T', 'W', 'T', 'F', 'S'], a = t.assign || { mode: 'anyone', ids: [] }, wd = s.day ?? L.weekday(today());
+  form = t; show(`<h2>${t.id ? 'Edit task' : 'New task'}</h2>${select('ttype', 'What is it?', Object.entries(L.TYPES).map(([k, v]) => [k, v.name]), t.type)}${field('tname', 'Name', t.name, 'maxlength="50"')}${S.pets.length > 1 ? select('tpet', 'Pet', S.pets.map(p => [p.id, p.name]), t.petId) : ''}${select('tmode', 'How often?', HOW, howOf(s))}
+<div data-for="days"><p class="f">Which days?</p><div class="days">${D.map((d, i) => `<label><input type="checkbox" id="d${i}" aria-label="${WEEK[i]}" ${(s.mode === 'times' ? s.days : [1, 2, 3, 4, 5]).includes(i) ? 'checked' : ''}><span>${d}</span></label>`).join('')}</div></div>
+<div data-for="fewDays fewWeeks hours"><label class="f"><span id="tnlabel">Every how many?</span><input id="tn" type="number" min="2" max="365" inputmode="numeric" value="${s.mode === 'hours' ? s.n : s.mode === 'weeks' ? Math.max(2, s.n) : s.mode === 'everyDays' && s.n > 2 ? s.n : s.mode === 'hours' ? 8 : 3}"></label></div>
+<div data-for="weekly fewWeeks">${select('twday', 'On which day?', WEEK.map((w, i) => [i, w]), wd)}</div>
+<div data-for="monthly">${field('tdate', 'On which date? (1 to 31)', s.date || +today().slice(8), 'type="number" min="1" max="31" inputmode="numeric"')}<p class="note" style="margin-top:6px">In a shorter month it happens on the last day.</p></div>
+<div data-for="daily everyOther days weekly fewWeeks monthly fewDays">${field('ttimes', 'At what time? Add more with commas', (s.times || ['08:00']).map(hmText).join(', '), 'placeholder="8:00 AM, 6:00 PM"')}</div>
+<div data-for="everyOther fewDays fewWeeks"><label class="f">Starting from<input id="tstart" type="date" value="${s.start || today()}"></label></div>
+<div data-for="hours"><label class="f">First one today at<input id="tanchor" type="time" value="${s.anchor ? hm24(s.anchor) : '08:00'}"></label></div>
+<p class="note" id="tsum" style="margin-top:10px"></p>
 ${field('tamount', 'Usual amount, dose or length', t.amount, 'maxlength="60" placeholder="1 cup"')}${area('tnote', 'Instructions', t.note)}${select('tassign', 'Whose job?', [['anyone', 'Anyone'], ['turns', 'Take turns each day'], ...S.members.filter(m => m.role !== 'sitter' || !m.accessUntil || m.accessUntil > now()).map(m => ['p:' + m.id, m.name])], a.mode === 'person' ? 'p:' + a.ids[0] : a.mode)}<p class="note" style="margin-top:8px">Whoever taps is the person recorded, even if it was someone else's turn.</p>${btn('savetask', 'Save task', 'first')}${btn('close', 'Cancel', 'soft')}${t.id ? hold('deltask:' + t.id, 'Hold to remove this task') : ''}`); modes();
+}
+// Reads the form into a schedule, or returns an error message.
+function readSched() {
+  const h = val('tmode'), n = Math.round(+val('tn')), times = parseTimes(val('ttimes')), start = val('tstart') || today();
+  if (h === 'anytime') return { mode: 'anytime' };
+  if (h === 'hours') { if (!(n >= 1 && n <= 24)) return 'Enter a number of hours from 1 to 24.'; const o = form.sched; return { mode: 'hours', n, anchor: o.mode === 'hours' && o.n === n && hm24(o.anchor) === val('tanchor') ? o.anchor : L.toMs(today(), val('tanchor') || '08:00', tz()) }; }
+  if (!times) return 'Write times like 8:00 AM, 6:00 PM.';
+  if (h === 'daily') return { mode: 'times', times, days: [0, 1, 2, 3, 4, 5, 6] };
+  if (h === 'days') { const days = [0, 1, 2, 3, 4, 5, 6].filter(i => $('d' + i).checked); return days.length ? { mode: 'times', times, days } : 'Pick at least one day.'; }
+  if (h === 'everyOther') return { mode: 'everyDays', n: 2, start, times };
+  if (h === 'fewDays') return n >= 2 && n <= 365 ? { mode: 'everyDays', n, start, times } : 'Enter a number of days from 2 to 365.';
+  if (h === 'weekly' || h === 'fewWeeks') { const k = h === 'weekly' ? 1 : n; return k >= 1 && k <= 52 ? { mode: 'weeks', n: k, day: +val('twday'), start, times } : 'Enter a number of weeks from 2 to 52.'; }
+  if (h === 'monthly') { const d = Math.round(+val('tdate')); return d >= 1 && d <= 31 ? { mode: 'monthly', date: d, times } : 'Enter a date from 1 to 31.'; }
+  return 'Choose how often.';
 }
 let form = null;
 const hm24 = ms => { const m = L.minuteOfDay(ms, tz()); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
-const modes = () => { const m = $('tmode')?.value; if (m) for (const e of document.querySelectorAll('[data-for]')) e.hidden = !e.dataset.for.split(' ').includes(m); };
+const modes = () => { const m = $('tmode')?.value; if (!m) return; for (const e of document.querySelectorAll('[data-for]')) e.hidden = !e.dataset.for.split(' ').includes(m);
+  if ($('tnlabel')) $('tnlabel').textContent = { fewDays: 'Every how many days?', fewWeeks: 'Every how many weeks?', hours: 'Every how many hours?' }[m] || 'Every how many?';
+  const x = readSched(), sum = $('tsum'); if (sum) { sum.textContent = typeof x === 'string' ? '' : `Repeats ${schedText(x)}.${x.mode === 'anytime' ? '' : ` Next: ${nextText(x)}.`}`; } };
+const nextText = sch => { const n = L.nextSlot([{ id: 'preview', sched: sch, createdAt: now() }], now(), tz(), new Map()); return n ? `${dayWord(n.day)} at ${time(n.due)}` : 'none in the next year'; };
 function parseTimes(s) { const out = []; for (const x of s.split(',').map(y => y.trim()).filter(Boolean)) { const m = x.match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/i); if (!m) return null; let h = +m[1]; const mi = +(m[2] || 0), p = m[3]?.toLowerCase(); if (p && (h < 1 || h > 12)) return null; if (p) h = h % 12 + (p === 'p' ? 12 : 0); if (h > 23 || mi > 59) return null; out.push(`${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`); } return out.length ? [...new Set(out)].sort() : null; }
 const link = id => `${location.origin}${location.pathname}#/t/${id}`;
 const qr = u => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); };
@@ -299,11 +328,7 @@ const A = {
   quick() { S.lastTag = null; const any = S.tasks.filter(t => t.active !== false && t.sched.mode === 'anytime'); show(`<h2>Log something</h2><div class="list" style="margin-top:16px">${any.map(t => row(anySlot(t), 'any:' + t.id)).join('')}${sitter() ? '' : [['weight', 'Weight', 'heart'], ['note', 'Health note or symptom', 'heart'], ['visit', 'Vet visit', 'heart']].map(([k, n, i]) => `<button type="button" class="task" data-a="health:${k}"><span class="ic">${ic(i)}</span><span class="g"><b>${n}</b></span></button>`).join('')}</div>${admin() ? btn('newtask', 'Track something new', 'first') : ''}${btn('close', 'Cancel', 'soft')}`); },
   newtask() { taskForm({ ...blankTask, petId: petOf(S.pet)?.id || S.pets[0]?.id, sched: { mode: 'times', times: ['08:00'], days: [0, 1, 2, 3, 4, 5, 6] } }); }, task(id) { const t = S.tasks.find(x => x.id === id); if (t && admin()) taskForm(t); },
   async savetask() {
-    if (!need('tname', 'Name the task.')) return; const m = val('tmode'), n = Math.round(+val('tn')); let s = { mode: m };
-    if (m === 'times' || m === 'everyDays') { const t = parseTimes(val('ttimes')); if (!t) { $('ttimes').focus(); return toast('Write times like 8:00 AM, 6:00 PM.'); } s.times = m === 'everyDays' ? t.slice(0, 1) : t; }
-    if (m === 'times') { s.days = [0, 1, 2, 3, 4, 5, 6].filter(i => $('d' + i).checked); if (!s.days.length) return toast('Pick at least one day.'); }
-    if (m === 'everyDays' || m === 'hours') { if (!(n >= 1 && n <= 365)) return toast('Enter a number from 1 to 365.'); s.n = n; } if (m === 'everyDays') s.start = val('tstart') || today();
-    if (m === 'hours') { const o = form.sched; s.anchor = o.mode === 'hours' && o.n === n && hm24(o.anchor) === val('tanchor') ? o.anchor : L.toMs(today(), val('tanchor') || '08:00', tz()); }
+    if (!need('tname', 'Name the task.')) return; const s = readSched(); if (typeof s === 'string') return toast(s);
     const a = val('tassign'), assign = a.startsWith('p:') ? { mode: 'person', ids: [a.slice(2)] } : a === 'turns' ? { mode: 'turns', ids: S.members.filter(x => x.role !== 'sitter').map(x => x.id).sort() } : { mode: 'anyone', ids: [] }, id = form.id || randomId(20);
     const t = { type: val('ttype'), name: val('tname'), petId: val('tpet') || form.petId, sched: s, amount: val('tamount'), note: val('tnote'), assign, active: true, createdAt: form.createdAt || now() }; const all = S.tags.length === 1 && !form.id ? S.tags[0] : null;
     if (await attempt(() => db.write([['set', H('tasks/' + id), t], ...(all ? [['update', H('tags/' + all.id), { taskIds: [...all.taskIds, id] }]] : [])]), all ? `Saved, and added to “${all.name}”.` : 'Task saved.')) hide();
@@ -345,7 +370,7 @@ document.addEventListener('change', async e => {
   const t = e.target, id = t.id;
   if (id === 'person') { S.person = t.value; t.blur(); render(true); } if (id === 'petfilter') { S.pet = t.value; t.blur(); render(true); } if (id === 'date') { S.date = t.value; t.blur(); followActivity(); render(true); }
   if (id === 'theme') { ls.set('theme', t.value); theme(); } if (id === 'sure') $('medgo').disabled = !t.checked; if (id === 'why' || id === 'xs') $('xgo').disabled = !($('why').value && $('xs').checked);
-  if (id === 'tmode') modes(); if (id === 'irole') $('iuntilbox').hidden = t.value !== 'sitter'; if (id === 'ttype' && !val('tname')) $('tname').value = L.TYPES[t.value].name;
+  if (['tmode', 'tn', 'twday', 'tdate', 'ttimes', 'tstart', 'tanchor'].includes(id) || id?.match(/^d[0-6]$/)) modes(); if (id === 'irole') $('iuntilbox').hidden = t.value !== 'sitter'; if (id === 'ttype' && !val('tname')) $('tname').value = L.TYPES[t.value].name;
   if (id === 'petphoto' && t.files[0]) attempt(async () => db.write([['update', H('pets/' + t.dataset.pet), { photo: await shrink(t.files[0]) }]]), 'Photo saved.');
 });
 let ht; const hs = b => { if (b.disabled) return; b.classList.add('on'); clearTimeout(ht); ht = setTimeout(() => { b.classList.remove('on'); run(b.dataset.hold); }, 900); }, he = () => { clearTimeout(ht); document.querySelector('.hold.on')?.classList.remove('on'); };

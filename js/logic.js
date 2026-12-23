@@ -40,21 +40,28 @@ export function slotsFor(task, day, tz) {
   const add = (id, due) => { if (due >= floor - MIN) out.push({ id: `${task.id}_${id}`, task, day, due }); };
   if (task.active === false) return out;
   if (s.mode === 'times' && s.days.includes(weekday(day))) for (const t of s.times) add(`${day}_${t.replace(':', '')}`, toMs(day, t, tz));
-  if (s.mode === 'everyDays') { const d = dayNum(day) - dayNum(s.start); if (d >= 0 && d % s.n === 0) add(`${day}_${s.times[0].replace(':', '')}`, toMs(day, s.times[0], tz)); }
+  const atTimes = () => { for (const t of s.times) add(`${day}_${t.replace(':', '')}`, toMs(day, t, tz)); };
+  if (s.mode === 'everyDays') { const d = dayNum(day) - dayNum(s.start); if (d >= 0 && d % s.n === 0) atTimes(); }
+  if (s.mode === 'weeks') { const d = dayNum(day) - dayNum(weekAnchor(s)); if (d >= 0 && d % (7 * s.n) === 0) atTimes(); }
+  if (s.mode === 'monthly' && +day.slice(8) === Math.min(s.date, monthDays(day))) atTimes();
   if (s.mode === 'hours') {
     const step = s.n * HOUR, a = toMs(day, '00:00', tz), b = toMs(addDays(day, 1), '00:00', tz);
     for (let k = Math.max(0, Math.ceil((a - s.anchor) / step)); s.anchor + k * step < b; k++) add(`i${k}`, s.anchor + k * step);
   }
   return out;
 }
+// First chosen weekday on or after the start date, for "every few weeks".
+export const weekAnchor = s => { let d = s.start; while (weekday(d) !== s.day) d = addDays(d, 1); return d; };
+export const monthDays = day => new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0)).getUTCDate();
+const spaced = s => (s.mode === 'everyDays' && s.n > 1) || s.mode === 'weeks' || s.mode === 'monthly';
 export const isDone = (done, id) => done.get(id)?.status === 'done';
 // Today's slots, plus weekly or monthly jobs missed in the last few days so they don't vanish.
 export function agenda(tasks, day, tz, done) {
   const out = [];
   for (const t of tasks) {
     out.push(...slotsFor(t, day, tz));
-    if (t.sched.mode === 'everyDays' && t.sched.n > 1)
-      for (let i = 1; i < Math.min(t.sched.n, 7); i++) out.push(...slotsFor(t, addDays(day, -i), tz).filter(s => !isDone(done, s.id)));
+    if (spaced(t.sched))
+      for (let i = 1; i < (t.sched.mode === 'everyDays' ? Math.min(t.sched.n, 7) : 7); i++) out.push(...slotsFor(t, addDays(day, -i), tz).filter(s => !isDone(done, s.id)));
   }
   return out.sort((a, b) => a.due - b.due);
 }
@@ -65,7 +72,7 @@ export function missedIds(slots, now) {
 }
 export function nextSlot(tasks, now, tz, done) {
   const day = dayKey(now, tz); let best = null;
-  for (const t of tasks) for (let i = 0; i < 40; i++) {
+  for (const t of tasks) for (let i = 0; i < 380; i++) {
     const s = slotsFor(t, addDays(day, i), tz).find(x => x.due > now && !isDone(done, x.id));
     if (s) { if (!best || s.due < best.due) best = s; break; }
   }
@@ -150,7 +157,9 @@ export function calendar(tasks, pets, tz, now) {
   for (const t of tasks) {
     const s = t.sched; if (t.active === false) continue;
     if (s.mode === 'times' && s.days.length) { let d = today; while (!s.days.includes(weekday(d))) d = addDays(d, 1); for (const hm of s.times) ev(t.id + hm.replace(':', ''), t, d, hm, `FREQ=WEEKLY;BYDAY=${s.days.map(i => D[i]).join(',')}`); }
-    if (s.mode === 'everyDays') ev(t.id, t, s.start, s.times[0], `FREQ=DAILY;INTERVAL=${s.n}`);
+    if (s.mode === 'everyDays') for (const hm of s.times) ev(t.id + hm.replace(':', ''), t, s.start, hm, `FREQ=DAILY;INTERVAL=${s.n}`);
+    if (s.mode === 'weeks') for (const hm of s.times) ev(t.id + hm.replace(':', ''), t, weekAnchor(s), hm, `FREQ=WEEKLY;INTERVAL=${s.n};BYDAY=${D[s.day]}`);
+    if (s.mode === 'monthly') { let d = today; while (+d.slice(8) !== Math.min(s.date, monthDays(d))) d = addDays(d, 1); const days = s.date <= 28 ? `BYMONTHDAY=${s.date}` : `BYMONTHDAY=${Array.from({ length: s.date - 27 }, (_, i) => 28 + i).join(',')};BYSETPOS=-1`; for (const hm of s.times) ev(t.id + hm.replace(':', ''), t, d, hm, `FREQ=MONTHLY;${days}`); }
     if (s.mode === 'hours') { const m = minuteOfDay(s.anchor, tz); ev(t.id, t, dayKey(s.anchor, tz), `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, `FREQ=HOURLY;INTERVAL=${s.n}`); }
   }
   return [...L, 'END:VCALENDAR', ''].join('\r\n');
