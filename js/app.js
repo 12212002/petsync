@@ -231,7 +231,7 @@ function render(force) {
   v.innerHTML = k === 'wait' ? '<div class="sk" style="margin-top:80px"></div><div class="sk"></div><div class="sk"></div>' : (V[k] || start[k])(); v.scrollTop = top;
   const nf = f && v.contains($(f)) ? $(f) : null; if (nf && nf.matches('textarea,input:not([type=date]):not([type=time]):not([type=checkbox]):not([type=file])')) nf.focus({ preventScroll: true });
   $('nav').innerHTML = [['home', 'Home', 'home'], ['schedule', 'Schedule', 'cal'], ['activity', 'Activity', 'list'], ['pets', 'Pets', 'paw'], ['settings', 'Settings', 'gear']].map(([a, n, i]) => `<button type="button" data-a="tab:${a}" ${S.tab === a ? 'aria-current="page"' : ''}>${ic(i)}${n}</button>`).join('');
-  const a = $('arc'); if (a) requestAnimationFrame(() => requestAnimationFrame(() => { a.style.strokeDashoffset = a.dataset.to; lastPct = +a.dataset.p; }));
+  bar(); const a = $('arc'); if (a) requestAnimationFrame(() => requestAnimationFrame(() => { a.style.strokeDashoffset = a.dataset.to; lastPct = +a.dataset.p; }));
 }
 function theme() { const t = ls.get('theme'); t && t !== 'auto' ? document.documentElement.dataset.theme = t : delete document.documentElement.dataset.theme; }
 
@@ -262,7 +262,7 @@ async function changeEntry(id, fn, kind) {
 
 // ---- Everything a button can do ----
 const A = {
-  noop() {}, close: hide, tab(t) { S.tab = t; render(); $('view').scrollTop = 0; }, pet(p) { S.pet = p; render(); }, day(d) { S.day = d; render(); }, filt(f) { S.filt = f; render(); },
+  noop() {}, close: hide, tab(t) { if (S.tab === t) { $('view').scrollTo({ top: 0, behavior: 'smooth' }); return; } S.tab = t; render(); const v = $('view'); v.scrollTop = 0; v.classList.remove('tabin'); void v.offsetWidth; v.classList.add('tabin'); bar(); }, pet(p) { S.pet = p; render(); }, day(d) { S.day = d; render(); }, filt(f) { S.filt = f; render(); },
   async google() { try { await db.google(); } catch (e) { toast(memo(e)); } }, authmode() { S.authMode = S.authMode === 'in' ? 'up' : 'in'; render(); },
   async auth() { if ((isDemo || S.authMode === 'up') && !need('name', 'Enter your name.')) return; if (!isDemo && (!need('email', 'Enter your email.') || !need('pw', 'Enter your password.'))) return; try { isDemo ? await db.signUp(val('name')) : S.authMode === 'up' ? await db.signUp(val('name'), val('email'), $('pw').value) : await db.signIn(val('email'), $('pw').value); } catch (e) { toast(memo(e)); } },
   async forgot() { if (need('email', 'Enter your email first.')) attempt(() => db.reset(val('email')), 'If that account exists, a reset email is on its way.'); },
@@ -355,6 +355,15 @@ document.addEventListener('pointerdown', e => {
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
 for (const n of ['pointerup', 'pointercancel', 'keyup', 'blur']) addEventListener(n, he);
+const TITLES = { home: () => petOf(S.pet)?.name || S.pets[0]?.name || 'PetSync', schedule: () => 'Schedule', activity: () => 'Activity', pets: () => petOf(S.pet)?.name || S.pets[0]?.name || 'Pets', settings: () => 'Settings' };
+function bar() { const v = $('view'), on = !$('app').classList.contains('bare') && v.scrollTop > (S.tab === 'home' || S.tab === 'pets' ? 220 : 60); $('bar').classList.toggle('on', on); if (on) $('bar').textContent = TITLES[S.tab]?.() || ''; }
+$('view').addEventListener('scroll', bar, { passive: true });
+{ // Drag a sheet down to close it, like an iPhone sheet.
+  const sh = $('sheet'); let y0 = null, dy = 0;
+  sh.addEventListener('touchstart', e => { if (sh.scrollTop > 0 || e.target.closest('input,select,textarea,[data-hold]')) { y0 = null; return; } y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
+  sh.addEventListener('touchmove', e => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 4) { sh.classList.add('dragging'); sh.style.transform = `translateY(${dy}px)`; } }, { passive: true });
+  sh.addEventListener('touchend', () => { if (y0 === null) return; sh.classList.remove('dragging'); y0 = null; if (dy > 110) { sh.style.transform = 'translateY(100%)'; setTimeout(() => { sh.style.transform = ''; hide(); }, 180); } else sh.style.transform = ''; });
+}
 $('view').addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !$('view').contains(document.activeElement)) render(); }, 0));
 document.addEventListener('contextmenu', e => { if (e.target.closest?.('[data-hold]')) e.preventDefault(); });
 document.addEventListener('keydown', e => {
