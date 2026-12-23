@@ -55,7 +55,7 @@ To make a tag ask first every time, turn on **Ask me before saving each tap** fo
 
 ## Part 5: Notifications (optional, free)
 
-A free job on your GitHub repository checks every 10 minutes. It sends **Send a test to everyone** requests, and a reminder when a scheduled task is about 30 minutes overdue and nobody has logged it. Each reminder is sent once and stops after 6 hours.
+A free job on your GitHub repository checks every 5 minutes. For every phone with notifications on, it sends a heads-up about 10 minutes before each scheduled task, and an overdue reminder 1 hour after if nobody has logged it. Done tasks are skipped, each notification is sent once, and overdue reminders stop after 6 hours. It also sends **Send a test to everyone** requests.
 
 1. **Update the rules.** In Firebase, open Firestore > Rules, paste the newest `firestore.rules` and press Publish.
 2. **Get the Firebase key.** In Firebase, open the gear > Project settings > **Service accounts** and press **Generate new private key**. A file downloads.
@@ -65,9 +65,9 @@ A free job on your GitHub repository checks every 10 minutes. It sends **Send a 
 
 Never paste the Firebase key into a chat, an email or any file in the repository. It gives full access to your database. If it ever leaks, delete it under Service accounts and make a new one.
 
-**Cost:** $0. Firebase stays on the Spark plan with no payment card, so it can't charge you. If a daily limit is reached, it pauses until the next day. GitHub Actions is free for public repositories. Each run is capped at 5 minutes and runs never overlap.
+**Cost:** $0. Firebase stays on the Spark plan with no payment card, so it can't charge you. If a daily limit is reached, it pauses until the next day. GitHub Actions is free for public repositories. Each run is capped at 5 minutes and runs never overlap. The job reads about 40 database documents per run, roughly 12,000 a day, well under the free 50,000.
 
-**Timing:** GitHub can start scheduled runs several minutes late, especially at busy times. GitHub also pauses scheduled runs in a repository with no changes for 60 days; press Run workflow to restart them.
+**Timing:** GitHub can start scheduled runs several minutes late, especially at busy times, so a heads-up may arrive a little early or right at the task time. GitHub also pauses scheduled runs in a repository with no changes for 60 days; press Run workflow to restart them.
 
 ## Good to know
 

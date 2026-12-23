@@ -224,11 +224,11 @@ function notifyCard() {
     'ios-browser': 'On iPhone, notifications only work in the Home Screen app. In Safari, tap Share, then Add to Home Screen. Open PetSync from that icon and come back here.',
     unsupported: "This browser can't show notifications from websites.",
     denied: 'Notifications are blocked for PetSync. Turn them on in your phone settings, then come back here.',
-    waiting: "Notifications aren't set up yet. Once the household owner finishes setup on GitHub, a button appears here within about 10 minutes.",
-    off: 'Get a notification when a task is overdue and nobody has logged it.',
-    on: "On for this phone. You'll get a notification when a task is about 30 minutes overdue and nobody has logged it."
+    waiting: "Notifications aren't set up yet. Once the household owner finishes setup on GitHub, a button appears here within a few minutes.",
+    off: 'Get a heads-up about 10 minutes before each task, and a reminder if it is still not logged an hour after.',
+    on: "On for this phone. You'll get a heads-up about 10 minutes before each task, and a reminder if nobody has logged it an hour after."
   }[N.state] || 'Checking…';
-  return `<div class="card"><p>${msg}</p>${N.state === 'off' ? btn('pushon', 'Turn on notifications', 'first') : ''}${N.state === 'on' ? btn('pushtest', 'Test on this phone', 'first') + btn('pushoff', 'Turn off on this phone', 'soft') : ''}${role() === 'owner' && !isDemo ? btn('pushall', 'Send a test to everyone', N.state === 'on' ? 'soft' : 'first') + '<p class="note" style="margin-top:8px">Goes to every phone that has notifications turned on, within about 10 to 20 minutes.</p>' : ''}</div>`;
+  return `<div class="card"><p>${msg}</p>${N.state === 'off' ? btn('pushon', 'Turn on notifications', 'first') : ''}${N.state === 'on' ? btn('pushtest', 'Test on this phone', 'first') + btn('pushoff', 'Turn off on this phone', 'soft') : ''}${role() === 'owner' && !isDemo ? btn('pushall', 'Send a test to everyone', N.state === 'on' ? 'soft' : 'first') + '<p class="note" style="margin-top:8px">Goes to every phone that has notifications turned on, usually within 5 to 10 minutes.</p>' : ''}</div>`;
 }
 const face = m => m?.photo ? `<img class="avatar" src="${esc(m.photo)}" alt="">` : `<span class="ic num" aria-hidden="true">${esc((m?.name || '?')[0].toUpperCase())}</span>`;
 const schedText = s => { const at = () => ` at ${s.times.map(hmText).join(' and ')}`, nth = d => d + (d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th');
@@ -396,7 +396,7 @@ const A = {
   },
   async pushtest() { const reg = await navigator.serviceWorker.ready; await reg.showNotification('PetSync', { body: 'Notifications are working on this phone.', icon: 'icons/icon-192.png', tag: 'local-test' }); toast('Sent. Check your notifications.'); },
   async pushoff() { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (await attempt(async () => { await db.write([['delete', H('push/' + deviceId())]]); await sub?.unsubscribe(); }, 'Notifications are off for this phone.')) { N.state = 'off'; render(true); } },
-  async pushall() { if (await attempt(() => db.write([['set', H('outbox/' + randomId(16)), { kind: 'test', by: S.user.uid, byName: me().name, at: SERVER }]]), 'Test queued. Phones with notifications on get it within about 10 to 20 minutes.')) render(true); },
+  async pushall() { if (await attempt(() => db.write([['set', H('outbox/' + randomId(16)), { kind: 'test', by: S.user.uid, byName: me().name, at: SERVER }]]), 'Test queued. Phones with notifications on usually get it within 5 to 10 minutes.')) render(true); },
   copy(u) { const f = () => toast("Couldn't copy. Press and hold the text instead."); navigator.clipboard ? navigator.clipboard.writeText(u).then(() => toast('Copied.'), f) : f(); }
 };
 const blankPet = { name: '', photo: '', species: 'Dog', breed: '', birthday: '', feeding: '', allergies: '', conditions: '', vet: '', emergency: '', notes: '' };
