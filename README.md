@@ -57,29 +57,24 @@ To make a tag ask first every time, turn on **Ask me before saving each tap** fo
 
 ## Part 5: Notifications (optional, free)
 
-A free job on your GitHub repository checks every 5 minutes. For every phone with notifications on, it sends a heads-up about 10 minutes before each scheduled task, and an overdue reminder 1 hour after if nobody has logged it. Done tasks are skipped, each notification is sent once, and overdue reminders stop after 6 hours. It also sends **Send a test to everyone** requests.
+A free job on Cloudflare checks every 5 minutes. For every phone with notifications on, it sends a heads-up about 10 minutes before each scheduled task, and an overdue reminder 1 hour after if nobody has logged it. Done tasks are skipped, each notification is sent once, and overdue reminders stop after 6 hours. It also sends **Send a test to everyone** requests.
 
 1. **Update the rules.** In Firebase, open Firestore > Rules, paste the newest `firestore.rules` and press Publish.
 2. **Get the Firebase key.** In Firebase, open the gear > Project settings > **Service accounts** and press **Generate new private key**. A file downloads.
 3. **Give it to GitHub.** In your `petsync` repository, open Settings > **Secrets and variables** > **Actions** > **New repository secret**. Name it `FIREBASE_SERVICE_ACCOUNT`, paste the **whole** contents of the downloaded file and press **Add secret**. Then delete the downloaded file.
-4. **Start it once.** Open the **Actions** tab. If GitHub asks, allow workflows. Open **PetSync notifications** and press **Run workflow**.
-5. **Turn it on for each phone.** On iPhone, add PetSync to the Home Screen and open it from there. In Settings > Notifications, press **Turn on notifications**.
+4. **Create a Cloudflare token.** Make a free Cloudflare account. Open **My Profile > API Tokens > Create Token** and choose **Edit Cloudflare Workers**. Under Account policy pick your account, delete the Zone policy, create the token and copy it.
+5. **Give it to GitHub too.** Add another repository secret named `CLOUDFLARE_API_TOKEN` and paste the token. If you have more than one Cloudflare account, also add `CLOUDFLARE_ACCOUNT_ID`.
+6. **Install it.** Open the **Actions** tab, choose **Install notifications on Cloudflare** and press **Run workflow**. The first check can take about 15 minutes to start. Later changes install themselves.
+7. **Turn it on for each phone.** On iPhone, add PetSync to the Home Screen and open it from there. In Settings > Notifications, press **Turn on notifications**.
 
-### Running it on Cloudflare (more punctual)
-
-GitHub's timer can be very late or skip runs. Cloudflare's timer is made for this and is free on the Workers Free plan. GitHub installs the job there and hands over the Firebase key it already has, so phones stay signed up.
-
-1. In Cloudflare, open **My Profile > API Tokens > Create Token** and use the **Edit Cloudflare Workers** template. Pick your account, and all zones if it asks, then create the token and copy it.
-2. In your `petsync` repository, open Settings > **Secrets and variables** > **Actions** > **New repository secret**. Name it `CLOUDFLARE_API_TOKEN` and paste the token. If you have more than one Cloudflare account, also add `CLOUDFLARE_ACCOUNT_ID`.
-3. Open the **Actions** tab, choose **Install notifications on Cloudflare** and press **Run workflow**. Later changes install themselves.
-
-Runs show up in Cloudflare under **Workers & Pages > petsync-notifier > Logs**. Both jobs can run at once, but keep only one for good.
+**To see it working:** in Cloudflare, open **Workers & Pages > petsync-notifier > Observability**. Each check adds a line starting with "Done."
+**Backup:** if Cloudflare is ever down, open **PetSync notifications** in the Actions tab and press **Run workflow** to send what is due right now.
 
 Never paste the Firebase key into a chat, an email or any file in the repository. It gives full access to your database. If it ever leaks, delete it under Service accounts and make a new one.
 
-**Cost:** $0. Firebase stays on the Spark plan with no payment card, so it can't charge you. If a daily limit is reached, it pauses until the next day. GitHub Actions is free for public repositories. Each run is capped at 5 minutes and runs never overlap. The job reads about 40 database documents per run, roughly 12,000 a day, well under the free 50,000.
+**Cost:** $0. Firebase stays on the Spark plan with no payment card, so it can't charge you. If a daily limit is reached, it pauses until the next day. Cloudflare's Workers Free plan also stops instead of charging, and starts again at midnight UTC. The job runs 288 times a day out of 100,000 allowed.
 
-**Timing:** GitHub can start scheduled runs several minutes late, especially at busy times, so a heads-up may arrive a little early or right at the task time. GitHub also pauses scheduled runs in a repository with no changes for 60 days; press Run workflow to restart them.
+**Timing:** a heads-up for a task on a 5-minute mark, such as 6:00 or 6:30, goes out about 10 minutes before. Other times can be a couple of minutes either side.
 
 ## Good to know
 
