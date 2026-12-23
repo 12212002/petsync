@@ -42,7 +42,7 @@ function follow(hid) {
 const PARTS = ['house', 'members', 'pets', 'tasks', 'tags', 'completions'], ready = () => PARTS.every(k => S.loaded[k]);
 // Without a connection the server never answers, so a tap works from the copy saved on this phone.
 const canTap = () => ready() || ((!navigator.onLine || S.slow) && PARTS.every(k => S.seen[k]) && !!me());
-function changed() { render(); if (canTap()) checkTap(); if (ready()) flush(); }
+function changed() { render(); if (canTap()) checkTap(); if (ready()) { flush(); keepPush(); } }
 function followActivity() {
   actUnsub?.(); const o = S.date ? { where: [['day', '==', S.date]] } : { order: 'at', limit: S.actLimit };
   actUnsub = db.watch(H('activity'), o, r => { S.activity = r.sort((a, b) => b.at - a.at); S.loaded.activity = true; if (S.tab === 'activity') render(); }, e => toast(memo(e))); unsubs.push(actUnsub);
@@ -219,13 +219,14 @@ async function checkPush() {
   try { const c = await db.get('config/push'); N.key = c?.vapidPublicKey || null; } catch { N.key = null; }
   const hid = S.hid, reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
   // Being signed up in the browser isn't enough: this household also needs this phone's entry, under this person.
-  let mineOn = !!sub && Notification.permission === 'granted';
-  if (mineOn) try { mineOn = (await db.get(H('push/' + deviceId())))?.uid === S.user?.uid; } catch (e) { if (e.code === 'permission-denied') mineOn = false; /* otherwise offline: keep what the browser says */ }
+  let mineOn = !!sub && Notification.permission === 'granted', moved = false;
+  if (mineOn) try { const d = await db.get(H('push/' + deviceId())); mineOn = d?.uid === S.user?.uid; moved = mineOn && endpointOf(d.sub) !== sub.endpoint; } catch (e) { if (e.code === 'permission-denied') mineOn = false; /* otherwise offline: keep what the browser says */ }
   if (S.hid !== hid) return;
-  // If the key changed, sign up again with the new one.
-  if (mineOn && N.key && ls.get('pushkey') !== N.key) return subscribe();
+  // Phones can be given a new address, and the key can change. Either way, save the current sign-up again.
+  if (mineOn && N.key && (moved || ls.get('pushkey') !== N.key)) return subscribe();
   N.state = mineOn ? 'on' : N.key ? 'off' : 'waiting';
 }
+const endpointOf = s => { try { return JSON.parse(s).endpoint; } catch { return null; } };
 async function subscribe() {
   const reg = await navigator.serviceWorker.ready, old = await reg.pushManager.getSubscription();
   if (old && ls.get('pushkey') !== N.key) await old.unsubscribe();
@@ -239,6 +240,9 @@ async function dropPush() {
   const work = async () => { const reg = await navigator.serviceWorker.getRegistration(), sub = await reg?.pushManager.getSubscription(); if (!sub || !u) return; await Promise.allSettled([sub.unsubscribe(), ...(navigator.onLine ? hids.map(h => db.write([['delete', `households/${h}/push/${deviceId()}`]])) : [])]); };
   await Promise.race([work().catch(console.error), new Promise(r => setTimeout(r, 3000))]); ls.set('pushkey', null); N.state = 'unknown';
 }
+// Checks this phone's sign-up once each time PetSync opens, so it is repaired without anyone visiting Settings.
+let pushChecked = '';
+function keepPush() { const k = `${S.user?.uid} ${S.hid}`; if (pushChecked === k || !navigator.onLine || !canPush() || Notification.permission !== 'granted') return; pushChecked = k; checkPush().then(() => { if (S.tab === 'settings') render(); }).catch(console.error); }
 function notifyCard() {
   if (N.state === 'unknown') { checkPush().then(() => { if (S.tab === 'settings') render(true); }); }
   const msg = {

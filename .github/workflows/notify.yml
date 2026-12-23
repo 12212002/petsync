@@ -1,8 +1,7 @@
 name: PetSync notifications
-# Sends test notifications and overdue reminders. Free for public repositories.
+# A manual backup. Cloudflare sends notifications every 5 minutes: see cloudflare.yml.
+# Press Run workflow to send anything that is waiting right now.
 on:
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
