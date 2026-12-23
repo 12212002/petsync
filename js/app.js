@@ -153,7 +153,10 @@ function row(s, action) {
   const t = s.task, e = S.done.get(s.id), d = e?.status === 'done', q = isQueued(s.id), gone = !d && !q && s.due && L.missedIds(slots(), now()).has(s.id), late = !d && !q && !gone && s.due && now() - s.due > 30 * L.MIN, a = L.assignee(t, s.day, S.members, now()), many = S.pets.length > 1 ? `${petName(t.petId)}, ` : '';
   return `<button type="button" class="task" data-a="${action || 'slot:' + s.id}"><span class="ic ${t.type === 'med' || late ? 'p' : ''}">${ic(type(t.type).icon)}</span><span class="g"><b>${esc(t.name)}</b><small>${esc(many)}${d ? `${esc(who(e.by))}, ${time(when(e))}` : gone ? 'skipped, a later one came round' : q ? 'on this phone only' : a ? `${a === S.user.uid ? 'your turn' : 'for ' + esc(who(a))}` : late ? 'nobody has done this yet' : 'anyone'}</small></span>${d ? `<span class="tick" role="img" aria-label="Done">${ic('check')}</span>` : `<span class="st ${late || q ? 'late' : ''}">${q ? 'Not shared' : gone ? 'Missed' : late ? 'Overdue' : s.due ? esc(dueText(s)) : 'Any time'}</span>`}</button>`;
 }
-const hero = p => `<div class="hero">${p?.photo ? `<img src="${esc(p.photo)}" alt="${esc(p.name)}">` : DOG}${p && admin() ? `<label class="photo">${ic('cam')}${p.photo ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" id="petphoto" data-pet="${esc(p.id)}"></label>` : ''}</div>`;
+// Where the photo sits in its frame: x and y are 0 to 100, z is the zoom. It works for any frame size, so every phone shows the same spot.
+const photoPos = p => { const n = (v, lo, hi, d) => Number.isFinite(+v) && v != null ? Math.min(hi, Math.max(lo, +v)) : d, o = p?.photoPos || {}; return { x: n(o.x, 0, 100, 50), y: n(o.y, 0, 100, 50), z: n(o.z, 1, 3, 1) }; };
+const photoCss = o => `object-position:${o.x}% ${o.y}%;transform-origin:${o.x}% ${o.y}%;transform:scale(${o.z})`;
+const hero = p => `<div class="hero">${p?.photo ? `<img src="${esc(p.photo)}" alt="${esc(p.name)}" style="${photoCss(photoPos(p))}">` : DOG}${p && admin() ? `<label class="photo">${ic('cam')}${p.photo ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" id="petphoto" data-pet="${esc(p.id)}"></label>${p.photo ? `<button type="button" class="photo move" data-a="movephoto:${esc(p.id)}">${ic('move')}Move photo</button>` : ''}` : ''}</div>`;
 const petChips = all => S.pets.length > 1 ? `<div class="chips">${(all ? [{ id: 'all', name: 'All pets' }, ...S.pets] : S.pets).map(p => `<button type="button" data-a="pet:${p.id}" aria-pressed="${S.pet === p.id}">${esc(p.name)}</button>`).join('')}</div>` : '';
 const V = {
   home() {
@@ -399,6 +402,8 @@ const A = {
   async savehealth(k) { const w = k === 'weight'; if (w ? !(+val('hval') > 0) : !val('htitle')) return toast(w ? 'Enter the weight.' : 'Say what it was.'); const d = { petId: val('hpet') || form, date: val('hdate') || today(), by: S.user.uid, createdAt: SERVER, ...(w ? { kind: 'weight', value: +val('hval'), unit: val('hunit') } : { kind: val('hkind'), title: val('htitle'), note: val('hnote'), next: val('hnext') }) }; if (await attempt(() => db.write([['set', H('health/' + randomId(20)), d]]), 'Saved to health records.')) hide(); },
   healthdel(id) { show(`<h2>Remove this record?</h2><p>${esc(S.health.find(x => x.id === id)?.title)}</p>${hold('dohealthdel:' + id, 'Hold to remove')}${btn('close', 'Keep it', 'soft')}`); }, async dohealthdel(id) { if (await attempt(() => db.write([['delete', H('health/' + id)]]), 'Removed.')) hide(); },
   async report(id) { const p = petOf(id), h = S.health.filter(x => x.petId === id), meds = [...S.done.values()].filter(c => c.petId === id && c.type === 'med' && c.status === 'done').sort((a, b) => when(b) - when(a)), tr = (...c) => `<tr>${c.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`; printOut(`<h1>${esc(p.name)}</h1><p>${esc([p.species, p.breed, L.ageText(p.birthday, today())].filter(Boolean).join(', '))}. Printed ${esc(dateText(today()))}.</p><h2>Profile</h2><table>${tr('Allergies', p.allergies || 'Not recorded')}${tr('Medical conditions', p.conditions || 'Not recorded')}${tr('Feeding', p.feeding || 'Not recorded')}${tr('Notes', p.notes || 'None')}</table><h2>Current schedule</h2><table>${S.tasks.filter(t => t.petId === id && t.active !== false).map(t => tr(t.name, t.amount || '', schedText(t.sched))).join('')}</table><h2>Medication recorded in the last 7 days</h2><table>${meds.map(c => tr(dateText(c.day), time(when(c)), `${c.taskName} ${c.amount}`, who(c.by))).join('') || tr('None recorded')}</table><h2>Weight</h2><table>${h.filter(x => x.kind === 'weight').map(x => tr(x.date, `${x.value} ${x.unit}`)).join('') || tr('None recorded')}</table><h2>Health records</h2><table>${h.filter(x => x.kind !== 'weight').map(x => tr(x.date, x.title, x.note, x.next ? 'Next due ' + x.next : '')).join('') || tr('None recorded')}</table>`); },
+  movephoto(id) { const p = petOf(id); if (p?.photo) cropSheet(id, p.photo, photoPos(p)); },
+  async savephoto() { const c = crop, fresh = petOf(c.id)?.photo !== c.photo, r = v => Math.round(v * 100) / 100; if (await attempt(() => db.write([['update', H('pets/' + c.id), { ...(fresh ? { photo: c.photo } : {}), photoPos: { x: r(c.x), y: r(c.y), z: r(c.z) } }]]), 'Photo saved.')) hide(); },
   myself() { show(`<h2>You, on this phone</h2>${field('myname2', 'Your name', me().name, 'maxlength="40"')}<label class="f">Your photo<input type="file" accept="image/*" id="myphoto"></label>${btn('saveme', 'Save', 'first')}${btn('close', 'Cancel', 'soft')}`); },
   async saveme() { if (!need('myname2', 'Enter your name.')) return; const f = $('myphoto').files[0], n = val('myname2'); if (await attempt(async () => db.write([['update', H('members/' + S.user.uid), { name: n, photo: f ? await shrink(f) : me().photo }]]), 'Saved.')) hide(); },
   member(id) { const m = S.members.find(x => x.id === id), can = admin() && m.role !== 'owner' && id !== S.user.uid && (role() === 'owner' || m.role !== 'admin'); if (id === S.user.uid) return A.myself(); show(`<h2>${esc(m.name)}</h2>${can ? select('mrole', 'Role', [...(role() === 'owner' ? [['admin', 'Administrator']] : []), ['member', 'Member'], ['sitter', 'Pet sitter']], m.role) + `<label class="f">Access ends (optional)<input id="muntil" type="date" value="${m.accessUntil ? L.dayKey(m.accessUntil, tz()) : ''}"></label>` + btn('savemember:' + id, 'Save', 'first') + hold('delmember:' + id, 'Hold to remove from household') : `<p>${esc({ owner: 'Owner', admin: 'Administrator', member: 'Member', sitter: 'Pet sitter' }[m.role])}</p>`}${btn('close', 'Close', 'soft')}`); },
@@ -425,6 +430,33 @@ const A = {
 const blankPet = { name: '', photo: '', species: 'Dog', breed: '', birthday: '', feeding: '', allergies: '', conditions: '', vet: '', emergency: '', notes: '' };
 const blankTask = { type: 'feed', name: '', amount: '', note: '', assign: { mode: 'anyone', ids: [] }, active: true };
 
+// ---- Moving and zooming a pet's photo inside its frame ----
+let crop = null;
+function cropSheet(id, photo, pos) {
+  const h = document.querySelector('.hero'), w = h?.clientWidth || 390, t = h?.clientHeight || 270; crop = { id, photo, ...pos };
+  show(`<h2>Move and zoom</h2><p>Drag the photo to where you want it. Pinch or use the slider to zoom.</p><div class="crop" id="crop" tabindex="0" role="group" aria-label="Photo position. Use the arrow keys to move it." style="aspect-ratio:${w}/${t};--card:${44 / t * 100}%;--side:${16 / w * 100}%"><img src="${esc(photo)}" alt="" draggable="false"></div><p class="note" style="margin-top:8px">The shaded strip is covered by the feeding card on the home screen.</p><label class="f">Zoom<input id="cropzoom" type="range" min="1" max="3" step="0.01" value="${pos.z}"></label>${btn('savephoto', 'Save photo', 'first')}${btn('close', 'Cancel', 'soft')}`);
+  drawCrop(); const f = $('crop'), pts = new Map();
+  const spread = () => { const [a, b] = [...pts.values()]; return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+  const mid = () => { const a = [...pts.values()]; return { x: a.reduce((s, q) => s + q.x, 0) / a.length, y: a.reduce((s, q) => s + q.y, 0) / a.length }; };
+  f.addEventListener('pointerdown', e => { if (pts.size > 1) return; e.preventDefault(); f.focus({ preventScroll: true }); try { f.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+  f.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; const m = mid(), s = spread(); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); const n = mid(), k = spread(); if (s && k) zoomCrop(crop.z * k / s); moveCrop(n.x - m.x, n.y - m.y); });
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) f.addEventListener(n, e => pts.delete(e.pointerId));
+  f.addEventListener('wheel', e => { e.preventDefault(); zoomCrop(crop.z * Math.exp(-e.deltaY / 400)); }, { passive: false });
+  f.addEventListener('keydown', e => { const d = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key]; if (d) { e.preventDefault(); moveCrop(...d); } });
+  $('cropzoom').addEventListener('input', e => zoomCrop(+e.target.value));
+}
+// How far the photo extends past the frame each way, in pixels.
+function cropSpare(z = crop.z) { const f = $('crop'), im = f.querySelector('img'), w = f.clientWidth, h = f.clientHeight, k = Math.max(w / im.naturalWidth, h / im.naturalHeight) * z; return im.naturalWidth ? { x: im.naturalWidth * k - w, y: im.naturalHeight * k - h } : { x: 0, y: 0 }; }
+const pct = v => Math.min(100, Math.max(0, v));
+function moveCrop(dx, dy) { const s = cropSpare(); if (s.x > .5) crop.x = pct(crop.x - dx / s.x * 100); if (s.y > .5) crop.y = pct(crop.y - dy / s.y * 100); drawCrop(); }
+// Zooms around the middle of the frame, so what you're looking at stays put.
+function zoomCrop(z) {
+  z = Math.min(3, Math.max(1, z)); const f = $('crop'), a = cropSpare(), b = cropSpare(z), r = z / crop.z;
+  for (const [k, half] of [['x', f.clientWidth / 2], ['y', f.clientHeight / 2]]) crop[k] = b[k] > .5 ? pct(((a[k] * crop[k] / 100 + half) * r - half) / b[k] * 100) : 50;
+  crop.z = z; $('cropzoom').value = z; drawCrop();
+}
+function drawCrop() { $('crop').querySelector('img').style.cssText = photoCss(crop); }
+
 // ---- Input ----
 const run = s => { const i = s.indexOf(':'), f = A[i < 0 ? s : s.slice(0, i)]; return f?.(i < 0 ? undefined : s.slice(i + 1)); };
 let swiped = false, busy = false;
@@ -437,7 +469,7 @@ document.addEventListener('change', async e => {
   if (id === 'person') { S.person = t.value; t.blur(); render(true); } if (id === 'petfilter') { S.pet = t.value; t.blur(); render(true); } if (id === 'date') { S.date = t.value; t.blur(); followActivity(); render(true); }
   if (id === 'theme') { ls.set('theme', t.value); theme(); } if (id === 'sure') $('medgo').disabled = !t.checked; if (id === 'why' || id === 'xs') $('xgo').disabled = !($('why').value && $('xs').checked);
   if (['tmode', 'tn', 'twday', 'tdate', 'ttimes', 'tstart', 'tanchor'].includes(id) || id?.match(/^d[0-6]$/)) modes(); if (id === 'irole') $('iuntilbox').hidden = t.value !== 'sitter'; if (id === 'ttype' && !val('tname')) $('tname').value = L.TYPES[t.value].name;
-  if (id === 'petphoto' && t.files[0]) attempt(async () => db.write([['update', H('pets/' + t.dataset.pet), { photo: await shrink(t.files[0]) }]]), 'Photo saved.');
+  if (id === 'petphoto' && t.files[0]) { const f = t.files[0], pet = t.dataset.pet; t.value = ''; let photo; try { photo = await shrink(f); } catch (x) { console.error(x); return toast("That photo couldn't be opened. Try a different one."); } cropSheet(pet, photo, photoPos()); }
 });
 let ht; const hs = b => { if (b.disabled) return; b.classList.add('on'); clearTimeout(ht); ht = setTimeout(() => { b.classList.remove('on'); run(b.dataset.hold); }, 900); }, he = () => { clearTimeout(ht); document.querySelector('.hold.on')?.classList.remove('on'); };
 document.addEventListener('pointerdown', e => {
@@ -451,7 +483,7 @@ function bar() { const v = $('view'), on = !$('app').classList.contains('bare') 
 $('view').addEventListener('scroll', bar, { passive: true });
 { // Drag a sheet down to close it, like an iPhone sheet.
   const sh = $('sheet'); let y0 = null, dy = 0;
-  sh.addEventListener('touchstart', e => { if (sh.scrollTop > 0 || e.target.closest('input,select,textarea,[data-hold]')) { y0 = null; return; } y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
+  sh.addEventListener('touchstart', e => { if (sh.scrollTop > 0 || e.target.closest('input,select,textarea,[data-hold],.crop')) { y0 = null; return; } y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
   sh.addEventListener('touchmove', e => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 4) { sh.classList.add('dragging'); sh.style.transform = `translateY(${dy}px)`; } }, { passive: true });
   sh.addEventListener('touchend', () => { if (y0 === null) return; sh.classList.remove('dragging'); y0 = null; if (dy > 110) { sh.style.transform = 'translateY(100%)'; setTimeout(() => { sh.style.transform = ''; hide(); }, 180); } else sh.style.transform = ''; });
 }
