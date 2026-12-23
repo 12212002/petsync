@@ -35,8 +35,10 @@ Each person does this once on their own iPhone. Nothing on the wristband changes
 4. Choose **Run Immediately**, then **Next**.
 5. Add the **Open URLs** action and paste the link.
 
-**NFC stickers:** write the same link with an NFC writing app. Any recent phone can then tap it with no shortcut.
+**NFC stickers:** write the same link with an NFC writing app, such as NFC Tools. Any recent phone can then tap it with no shortcut.
 **Android:** Android has no Shortcuts app, so use a sticker or the QR code.
+
+The tag's page in PetSync has an iPhone tab and an Android tab with the steps for each.
 
 One tag per place works best. A tag on the food container that only logs feeding never has to ask what you did. One tag for everything also works, but PetSync asks when two things are due at about the same time.
 
