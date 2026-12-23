@@ -26,7 +26,12 @@ export const minuteOfDay = (ms, tz) => { const p = parts(ms, tz); return +p.hour
 export const dayNum = day => Date.parse(day + 'T00:00:00Z') / DAY;
 export const addDays = (day, n) => new Date((dayNum(day) + n) * DAY).toISOString().slice(0, 10);
 export const weekday = day => (dayNum(day) + 4) % 7; // 0 = Sunday
-export function toMs(day, hm, tz) {
+// Time zone maths is slow and the same few times are asked for again and again, so answers are remembered.
+const memo = new Map();
+const remember = (key, work) => { let v = memo.get(key); if (v === undefined) { if (memo.size > 4000) memo.clear(); memo.set(key, v = work()); } return v; };
+export const toMs = (day, hm, tz) => remember(`${day}T${hm} ${tz}`, () => findMs(day, hm, tz));
+const dayStart = (ms, tz) => remember(`${ms} ${tz}`, () => toMs(dayKey(ms, tz), '00:00', tz));
+function findMs(day, hm, tz) {
   const want = Date.parse(`${day}T${hm}:00Z`); let t = want;
   for (let i = 0; i < 3; i++) { const p = parts(t, tz); t += want - Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`); }
   return t;
@@ -36,7 +41,7 @@ export function toMs(day, hm, tz) {
 export function slotsFor(task, day, tz) {
   const s = task.sched, out = [];
   // A new task counts from the start of the day it was made, so a time that already passed today still shows up.
-  const floor = task.from ?? (task.createdAt ? toMs(dayKey(task.createdAt, tz), '00:00', tz) : 0);
+  const floor = task.from ?? (task.createdAt ? dayStart(task.createdAt, tz) : 0);
   const add = (id, due) => { if (due >= floor - MIN) out.push({ id: `${task.id}_${id}`, task, day, due }); };
   if (task.active === false) return out;
   if (s.mode === 'times' && s.days.includes(weekday(day))) for (const t of s.times) add(`${day}_${t.replace(':', '')}`, toMs(day, t, tz));

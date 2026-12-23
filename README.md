@@ -65,6 +65,16 @@ A free job on your GitHub repository checks every 5 minutes. For every phone wit
 4. **Start it once.** Open the **Actions** tab. If GitHub asks, allow workflows. Open **PetSync notifications** and press **Run workflow**.
 5. **Turn it on for each phone.** On iPhone, add PetSync to the Home Screen and open it from there. In Settings > Notifications, press **Turn on notifications**.
 
+### Running it on Cloudflare (more punctual)
+
+GitHub's timer can be very late or skip runs. Cloudflare's timer is made for this and is free on the Workers Free plan. GitHub installs the job there and hands over the Firebase key it already has, so phones stay signed up.
+
+1. In Cloudflare, open **My Profile > API Tokens > Create Token** and use the **Edit Cloudflare Workers** template. Pick your account, and all zones if it asks, then create the token and copy it.
+2. In your `petsync` repository, open Settings > **Secrets and variables** > **Actions** > **New repository secret**. Name it `CLOUDFLARE_API_TOKEN` and paste the token. If you have more than one Cloudflare account, also add `CLOUDFLARE_ACCOUNT_ID`.
+3. Open the **Actions** tab, choose **Install notifications on Cloudflare** and press **Run workflow**. Later changes install themselves.
+
+Runs show up in Cloudflare under **Workers & Pages > petsync-notifier > Logs**. Both jobs can run at once, but keep only one for good.
+
 Never paste the Firebase key into a chat, an email or any file in the repository. It gives full access to your database. If it ever leaks, delete it under Service accounts and make a new one.
 
 **Cost:** $0. Firebase stays on the Spark plan with no payment card, so it can't charge you. If a daily limit is reached, it pauses until the next day. GitHub Actions is free for public repositories. Each run is capped at 5 minutes and runs never overlap. The job reads about 40 database documents per run, roughly 12,000 a day, well under the free 50,000.

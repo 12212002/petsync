@@ -3,7 +3,8 @@
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import webpush from 'web-push';
-import { vapidKeys, reminders, firstDay } from './plan.mjs';
+import { vapidKeys } from './keys.mjs';
+import { reminders, firstDay } from './plan.mjs';
 import { dayKey, addDays, slotsFor } from '../js/logic.js';
 
 const raw = process.env.FIREBASE_SERVICE_ACCOUNT;

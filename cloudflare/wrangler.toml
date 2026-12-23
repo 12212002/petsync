@@ -1,0 +1,13 @@
+# The notification job on Cloudflare Workers. GitHub installs it: see .github/workflows/cloudflare.yml
+name = "petsync-notifier"
+main = "worker.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = false
+preview_urls = false
+keep_vars = true
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
