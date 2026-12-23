@@ -48,7 +48,10 @@ One tag per place works best. A tag on the food container that only logs feeding
 | --- | --- |
 | Something is due | Logged straight away under the phone owner's name, with an Undo button |
 | Already done | A warning with who did it and when. Nothing is logged. If you did something else, press **I did something else** |
-| Two things are due together | Asks which one |
+| Done up to 3 hours early | Fills the next scheduled time, so there's no extra entry and no reminder for it later |
+| Done up to 3 hours late | Fills the time that was missed |
+| Done even earlier | Offers **Count it as the 6:00 PM feeding** |
+| Two things are due together, or nothing is due right now and several could fit | Asks which one |
 | Medication | Always asks, shows the last recorded dose and needs a hold to confirm |
 | Phone isn't signed in | Asks for sign-in once, then logs the tap |
 | No connection | Saved on the phone and shared when PetSync is open and online. Medication is never saved offline. The phone must have opened PetSync online before |

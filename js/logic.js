@@ -124,7 +124,9 @@ export function assignee(task, day, members = null, now = Date.now()) {
   if (members) ids = members.filter(m => m.role !== 'sitter' && !(m.accessUntil && m.accessUntil < now)).map(m => m.id).sort();
   return ids.length ? ids[((turnNumber(task.sched, day) % ids.length) + ids.length) % ids.length] : null;
 }
-export const earlyWindow = t => t.sched.mode === 'hours' ? Math.min(2 * HOUR, t.sched.n * HOUR / 2) : 2 * HOUR;
+// How early a tap still counts for a scheduled time, and how late it goes to the missed time before the next one. Medication stays strict.
+export const FLEX = 3 * HOUR;
+export const earlyWindow = t => { const w = t.type === 'med' ? 2 * HOUR : FLEX; return t.sched.mode === 'hours' ? Math.min(w, t.sched.n * HOUR / 2) : w; };
 
 // ---- The smart part: what does this tap mean, right now, for this person? ----
 const RECENT = 10 * MIN, loggedAt = c => c.clientAt || c.at;
@@ -135,28 +137,34 @@ export function resolveTap(tasks, { now, tz, done, uid, members = null }) {
   const finished = [...done.values()].filter(c => c.status === 'done' && ids.has(c.taskId));
   // A missed time is skipped once a later time for the same task has come round, so one tap never fills in an old feeding.
   const latest = {}; for (const s of slots) if (s.due <= now) latest[s.task.id] = Math.max(latest[s.task.id] ?? -Infinity, s.due);
-  const open = slots.filter(s => !isDone(done, s.id) && s.due - now <= earlyWindow(s.task) && s.due >= (latest[s.task.id] ?? -Infinity)).map(s => {
+  const late = new Set(slots.filter(s => s.task.type !== 'med' && !isDone(done, s.id) && s.due === latest[s.task.id] && now - s.due <= FLEX).map(s => s.task.id));
+  const open = slots.filter(s => !isDone(done, s.id) && !(s.due > now && late.has(s.task.id)) && s.due - now <= earlyWindow(s.task) && s.due >= (latest[s.task.id] ?? -Infinity)).map(s => {
     const who = assignee(s.task, s.day, members, now); let score = Math.abs(now - s.due) / MIN;
     if (who) score += who === uid ? -20 : 20;
     return { ...s, score };
   }).sort((a, b) => a.score - b.score);
+  const once = list => { const seen = new Set(); return list.filter(s => !seen.has(s.task.id) && seen.add(s.task.id)); };
+  // Later times today that this could count for, if the person says so. Not offered right after the same task was done.
+  const later = once(slots.filter(s => s.due > now && s.task.type !== 'med' && !isDone(done, s.id) && !finished.some(c => c.taskId === s.task.id && now - loggedAt(c) < 2 * HOUR)));
   if (open.length) {
     const best = open[0], seen = new Set([best.task.id]), near = [best];
-    for (const s of open.slice(1)) if (s.score <= best.score + 20 && !seen.has(s.task.id)) { seen.add(s.task.id); near.push(s); }
+    // When nothing is due right about now, the closest task is only a guess, so ask.
+    const reach = Math.abs(now - best.due) > 20 * MIN ? Infinity : 20;
+    for (const s of open.slice(1)) if (s.score <= best.score + reach && !seen.has(s.task.id)) { seen.add(s.task.id); near.push(s); }
     // A second tap must not quietly log the next thing on the list. Warn when a scheduled task was only just logged,
     // or when a finished one fits this moment better than one that isn't due yet.
-    const sched = finished.filter(c => c.due && !c.extra), off = c => Math.abs(now - c.due);
+    const sched = finished.filter(c => c.due && !c.extra), off = c => c.taskId === best.task.id ? Math.min(Math.abs(now - c.due), now - loggedAt(c)) : Math.abs(now - c.due);
     const again = sched.filter(c => now - loggedAt(c) < RECENT).sort((a, b) => loggedAt(b) - loggedAt(a))[0]
       || (best.due > now && sched.filter(c => off(c) <= best.due - now).sort((a, b) => off(a) - off(b))[0]);
-    if (again) { const one = new Set(); return { action: 'done', entry: again, slots: open.filter(s => !one.has(s.task.id) && one.add(s.task.id)), any }; }
+    if (again) return { action: 'done', entry: again, slots: once([...open, ...later]), later, any };
     if (near.length > 1) return { action: 'choose', slots: near, any };
     if (best.score > 180 && any.length) return { action: 'choose', slots: [best], any };
     return { action: 'log', slot: best };
   }
   if (any.length === 1 && live.length === 1) return { action: 'any', task: any[0] };
   const last = finished.filter(c => c.day === day || now - loggedAt(c) < RECENT).sort((a, b) => loggedAt(b) - loggedAt(a))[0];
-  if (any.length) return any.length === 1 && !last ? { action: 'any', task: any[0] } : { action: 'choose', slots: [], any, last };
-  if (last) return { action: 'done', entry: last };
+  if (any.length) return any.length === 1 && !last ? { action: 'any', task: any[0] } : { action: 'choose', slots: later, any, last };
+  if (last) return { action: 'done', entry: last, slots: later, later, any };
   const next = nextSlot(live, now, tz, done);
   return next ? { action: 'early', slot: next } : { action: 'none' };
 }
