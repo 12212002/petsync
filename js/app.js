@@ -166,11 +166,24 @@ const V = {
   },
   activity() {
     if (!actUnsub) followActivity();
-    const rows = S.activity.filter(e => (S.filt === 'all' || e.type === S.filt) && (S.person === 'all' || e.by === S.person) && (S.pet === 'all' || e.petId === S.pet)); let day = '';
-    const text = e => ({ undo: `undid ${e.taskName}`, edit: `corrected ${e.taskName}`, extra: `${type(e.type).did(e.petName, e.taskName.toLowerCase())} again` }[e.kind] || type(e.type).did(e.petName, e.taskName.toLowerCase()));
-    const line = e => { const c = S.done.get(e.slotId), gone = ['done', 'extra'].includes(e.kind) && c && (c.status === 'undone' || c.by !== e.by); return `${e.day !== day ? `${day ? '</div>' : ''}<h2 style="margin:22px 0 12px">${esc(dayWord(day = e.day).replace(/^./, x => x.toUpperCase()))}</h2><div class="list">` : ''}<button type="button" class="task ${gone ? 'undone' : ''}" data-a="entry:${e.id}"><span class="ic ${e.type === 'med' ? 'p' : ''}">${ic(type(e.type).icon)}</span><span class="g"><b>${esc(who(e.by))} ${esc(text(e))}</b><small>${time(when(e))}${[e.amount, e.note, e.reason && 'Reason: ' + e.reason, e.clientAt && 'saved offline, shared later', gone && 'undone'].filter(Boolean).map(x => ', ' + esc(x)).join('')}</small></span></button>`; };
-    const types = [...new Set(S.tasks.map(t => t.type))];
-    return `<div class="top"><h2>Activity</h2><p>Tap an entry to correct or undo it</p></div><div class="chips"><button type="button" data-a="filt:all" aria-pressed="${S.filt === 'all'}">All</button>${types.map(t => `<button type="button" data-a="filt:${t}" aria-pressed="${S.filt === t}">${type(t).name}</button>`).join('')}</div><div class="pad" style="padding-top:0"><div class="two">${select('person', 'Person', [['all', 'Everyone'], ...S.members.map(m => [m.id, m.name])], S.person)}<label class="f">Day<input id="date" type="date" max="${today()}" value="${S.date}"></label></div>${S.pets.length > 1 ? select('petfilter', 'Pet', [['all', 'All pets'], ...S.pets.map(p => [p.id, p.name])], S.pet) : ''}${btn('stats', 'See this week in numbers', 'soft')}${rows.length ? rows.map(line).join('') + '</div>' : `<p style="margin-top:24px">${S.loaded.activity ? 'Nothing recorded here yet.' : 'Loading…'}</p>`}${!S.date && S.activity.length >= S.actLimit ? btn('older', 'Show older', 'soft') : ''}</div>`;
+    // Turn the raw history into one record per thing that happened: its latest correction, and whether it was undone.
+    const recs = [], bySlot = {};
+    for (const e of [...S.activity].sort((a, b) => a.at - b.at)) {
+      if (e.kind === 'done' || e.kind === 'extra') recs.push(bySlot[e.slotId] = { e, amount: e.amount, fixed: false, undone: null });
+      else if (bySlot[e.slotId] && e.kind === 'undo') bySlot[e.slotId].undone = e;
+      else if (bySlot[e.slotId] && e.kind === 'edit') Object.assign(bySlot[e.slotId], { amount: e.amount, fixed: true });
+    }
+    const keep = r => (S.filt === 'all' || r.e.type === S.filt) && (S.person === 'all' || r.e.by === S.person) && (S.pet === 'all' || r.e.petId === S.pet);
+    const shown = recs.filter(keep).reverse(), live = shown.filter(r => !r.undone), hidden = shown.length - live.length, list = S.showUndone ? shown : live;
+    const many = S.pets.length > 1, verb = r => { const t = r.e.type, p = many ? ' ' + r.e.petName : ''; return { feed: 'Fed' + (p || ''), water: 'Fresh water' + (p && ' for' + p), med: 'Medication given' + (p && ' to' + p), walk: 'Walk' + (p && ' with' + p), potty: 'Bathroom break', litter: 'Litter box cleaned', treat: 'Treat', groom: 'Groomed' + p, teeth: 'Teeth brushed', train: 'Training', play: 'Playtime' }[t] || r.e.taskName; };
+    const days = []; for (const r of list) { const d = days.at(-1); d && d.day === r.e.day ? d.rows.push(r) : days.push({ day: r.e.day, rows: [r] }); }
+    const summary = rows => { const n = {}; for (const r of rows) if (!r.undone) n[r.e.type] = (n[r.e.type] || 0) + 1; return Object.entries(n).map(([t, k]) => `<span class="pill">${ic(type(t).icon)}${esc(type(t).name)}${k > 1 ? ' ×' + k : ''}</span>`).join(''); };
+    const line = r => { const e = r.e, tags = [e.kind === 'extra' && `Extra${e.reason ? ': ' + e.reason : ''}`, r.fixed && 'Corrected', e.clientAt && 'Saved offline', r.undone && `Undone by ${who(r.undone.by)}`].filter(Boolean);
+      return `<button type="button" class="task ${r.undone ? 'undone' : ''}" data-a="entry:${e.id}"><span class="ic ${e.type === 'med' ? 'p' : ''}">${ic(type(e.type).icon)}</span><span class="g"><b>${esc(verb(r))}</b><small>${esc(who(e.by))}${r.amount ? ' · ' + esc(r.amount) : ''}${e.note && e.kind !== 'edit' ? ' · ' + esc(e.note) : ''}</small>${tags.length ? `<span class="tags">${tags.map(x => `<i>${esc(x)}</i>`).join('')}</span>` : ''}</span><span class="st">${time(when(e))}</span></button>`; };
+    const types = [...new Set(S.tasks.map(t => t.type))], filtered = S.filt !== 'all' || S.person !== 'all' || S.date || (many && S.pet !== 'all');
+    return `<div class="top"><h2>Activity</h2><p>What was done, newest first. Tap one to fix it.</p></div><div class="chips"><button type="button" data-a="filt:all" aria-pressed="${S.filt === 'all'}">Everything</button>${types.map(t => `<button type="button" data-a="filt:${t}" aria-pressed="${S.filt === t}">${type(t).name}</button>`).join('')}</div><div class="pad" style="padding-top:0">${S.moreFilters || filtered ? `<div class="two">${select('person', 'Person', [['all', 'Everyone'], ...S.members.map(m => [m.id, m.name])], S.person)}<label class="f">Day<input id="date" type="date" max="${today()}" value="${S.date}"></label></div>${many ? select('petfilter', 'Pet', [['all', 'All pets'], ...S.pets.map(p => [p.id, p.name])], S.pet) : ''}${filtered ? btn('clearfilters', 'Clear filters', 'line') : ''}` : btn('morefilters', 'Filter by person or day', 'line')}
+${days.map(d => `<section class="daybox"><div class="dayhead"><h2>${esc(dayWord(d.day).replace(/^./, x => x.toUpperCase()))}</h2><div class="pills">${summary(d.rows) || '<span class="note">Nothing that counts</span>'}</div></div><div class="list">${d.rows.map(line).join('')}</div></section>`).join('') || `<p style="margin-top:24px">${S.loaded.activity ? (filtered ? 'Nothing matches these filters.' : 'Nothing recorded yet. Tap a tag or a task to log something.') : 'Loading…'}</p>`}
+${hidden ? btn('toggleundone', S.showUndone ? 'Hide undone entries' : `Show ${hidden} undone entr${hidden === 1 ? 'y' : 'ies'}`, 'soft') : ''}${!S.date && S.activity.length >= S.actLimit ? btn('older', 'Show older', 'soft') : ''}${btn('stats', 'This week in numbers', 'soft')}</div>`;
   },
   pets() {
     followHealth(); const p = petOf(S.pet) || S.pets[0]; if (!p) return `<div class="top"><h2>Pets</h2></div><div class="pad"><p>No pets yet.</p>${admin() ? btn('petform:', 'Add a pet', 'first') : ''}</div>`;
@@ -205,13 +218,18 @@ function screen() {
   if (!ready() && !(S.house && S.members.length && me())) return 'wait';
   if (!me()) return 'wait'; if (admin() && S.loaded.pets && !S.pets.length) return 'pet'; if (admin() && S.pets.length && S.onb && start[S.onb]) return S.onb; return S.tab;
 }
-function render() {
-  const k = screen(), bare = !V[k]; $('app').classList.toggle('bare', bare); $('nav').hidden = bare; $('fab').hidden = bare || !['home', 'activity'].includes(k); $('demo').hidden = !isDemo;
+let pendingRender = false;
+function render(force) {
+  const k = screen(), bare = !V[k];
+  // Never redraw a screen while someone is choosing from a dropdown, a date or typing: it would close or reopen the control.
+  const ae = document.activeElement;
+  if (!force && !bare && viewKey === k && $('view').contains(ae) && ae.matches('select,input,textarea')) { pendingRender = true; return; }
+  pendingRender = false; $('app').classList.toggle('bare', bare); $('nav').hidden = bare; $('fab').hidden = bare || !['home', 'activity'].includes(k); $('demo').hidden = !isDemo;
   const off = !navigator.onLine && !isDemo; $('off').hidden = bare || !(off || (S.stale && ready())); $('off').innerHTML = ic('off') + `<span>${off ? 'Offline. This may be out of date.' : 'Reconnecting. This may be out of date.'}</span>`;
   if (bare && viewKey === k + S.authMode) return; // don't wipe a form while someone types
   const v = $('view'), top = viewKey === k ? v.scrollTop : 0, f = document.activeElement?.id; viewKey = bare ? k + S.authMode : k;
   v.innerHTML = k === 'wait' ? '<div class="sk" style="margin-top:80px"></div><div class="sk"></div><div class="sk"></div>' : (V[k] || start[k])(); v.scrollTop = top;
-  if (f && v.contains($(f))) $(f).focus({ preventScroll: true });
+  const nf = f && v.contains($(f)) ? $(f) : null; if (nf && nf.matches('textarea,input:not([type=date]):not([type=time]):not([type=checkbox]):not([type=file])')) nf.focus({ preventScroll: true });
   $('nav').innerHTML = [['home', 'Home', 'home'], ['schedule', 'Schedule', 'cal'], ['activity', 'Activity', 'list'], ['pets', 'Pets', 'paw'], ['settings', 'Settings', 'gear']].map(([a, n, i]) => `<button type="button" data-a="tab:${a}" ${S.tab === a ? 'aria-current="page"' : ''}>${ic(i)}${n}</button>`).join('');
   const a = $('arc'); if (a) requestAnimationFrame(() => requestAnimationFrame(() => { a.style.strokeDashoffset = a.dataset.to; lastPct = +a.dataset.p; }));
 }
@@ -270,7 +288,8 @@ const A = {
   async wrong() { const t = S.lastTag; if (await attempt(() => changeEntry(after.id, () => ({ status: 'undone' }), 'undo'))) { const ts = S.tasks.filter(x => t.taskIds.includes(x.id) && x.active !== false); choose(L.agenda(ts, today(), tz(), S.done).filter(s => !isDone(s.id) && s.id !== after.id), ts.filter(x => x.sched.mode === 'anytime')); } },
   extra(id) { const t = S.tasks.find(x => x.id === id), med = t.type === 'med'; pendingSlot = { task: t }; show(`<span class="ic big p">${ic(type(t.type).icon)}</span><h2>${med ? 'Record a dose already given' : t.type === 'feed' ? 'Record an additional feeding' : 'Record it again'}</h2><p>${med ? 'Use this only to write down a dose that was really given. PetSync never recommends another dose.' : esc(nextFeedText(t.petId))}</p>${select('why', 'Reason', [['', 'Choose a reason'], ...(med ? ['Vet instructions', 'Given outside the schedule'] : t.type === 'feed' ? ['First portion was too small', 'Food was spilled', 'Vet instructions', 'Other'] : ['Needed doing again', 'Other']).map(x => [x, x])], '')}${field('amount', med ? 'Dose given' : 'Amount', t.amount)}<label class="check"><input type="checkbox" id="xs">${med ? 'This dose was given, and I understand one is already recorded' : "I know it's already been done"}</label>${med ? hold('doextra', 'Hold to record', 'id="xgo" disabled') : btn('doextra', 'Record it', 'first', 'id="xgo" disabled')}${btn('close', 'Cancel', 'soft')}`); },
   doextra() { const t = pendingSlot.task; if (!val('why') || !$('xs').checked || (t.type === 'med' && !need('amount', 'Enter the dose.'))) return; if (!navigator.onLine && !isDemo) return toast('Connect first, then record it.'); S.lastTag = null; log({ id: `${t.id}_${today()}_x${randomId(8, 'abcdefghjkmnpqrstuvwxyz23456789')}`, task: t, day: today(), due: null }, { reason: val('why'), amount: val('amount'), confirmed: t.type === 'med' }); },
-  history(t) { hide(); S.filt = t; S.person = 'all'; A.tab('activity'); }, older() { S.actLimit += 60; followActivity(); },
+  history(t) { hide(); S.filt = t; S.person = 'all'; A.tab('activity'); },
+  morefilters() { S.moreFilters = true; render(); }, clearfilters() { Object.assign(S, { filt: 'all', person: 'all', date: '', pet: 'all', moreFilters: false }); followActivity(); render(); }, toggleundone() { S.showUndone = !S.showUndone; render(); }, older() { S.actLimit += 60; followActivity(); },
   async entry(id) { const e = S.activity.find(x => x.id === id); let c = S.done.get(e.slotId); try { c ||= await db.get(H('completions/' + e.slotId)); } catch { /* show what we have */ } const can = ['done', 'extra'].includes(e.kind) && c?.status === 'done' && c.by === e.by && (c.by === S.user.uid || admin()); form = e.slotId;
     show(`<h2>${esc(e.taskName)}</h2>${facts([['Pet', e.petName], ['Person', who(e.by)], ['Time', `${dayWord(e.day)} ${time(when(e))}`], ...(e.reason ? [['Reason', e.reason]] : []), ...(can ? [] : [['Detail', [e.amount, e.note].filter(Boolean).join(', ') || 'None']])])}${can ? field('amount', 'Amount, dose or length', c.amount) + field('note', 'Note', c.note) + btn('fix', 'Save correction', 'first') + hold('undo', 'Hold to undo') : ''}${btn('close', 'Close', 'soft')}`); },
   async fix() { const a = val('amount'), n = val('note'); if (await attempt(() => changeEntry(form, () => ({ amount: a, note: n }), 'edit'), 'Corrected. The history shows what changed.')) hide(); },
@@ -324,7 +343,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target, id = t.id;
-  if (id === 'person') { S.person = t.value; render(); } if (id === 'petfilter') { S.pet = t.value; render(); } if (id === 'date') { S.date = t.value; followActivity(); }
+  if (id === 'person') { S.person = t.value; t.blur(); render(true); } if (id === 'petfilter') { S.pet = t.value; t.blur(); render(true); } if (id === 'date') { S.date = t.value; t.blur(); followActivity(); render(true); }
   if (id === 'theme') { ls.set('theme', t.value); theme(); } if (id === 'sure') $('medgo').disabled = !t.checked; if (id === 'why' || id === 'xs') $('xgo').disabled = !($('why').value && $('xs').checked);
   if (id === 'tmode') modes(); if (id === 'irole') $('iuntilbox').hidden = t.value !== 'sitter'; if (id === 'ttype' && !val('tname')) $('tname').value = L.TYPES[t.value].name;
   if (id === 'petphoto' && t.files[0]) attempt(async () => db.write([['update', H('pets/' + t.dataset.pet), { photo: await shrink(t.files[0]) }]]), 'Photo saved.');
@@ -336,6 +355,7 @@ document.addEventListener('pointerdown', e => {
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
 for (const n of ['pointerup', 'pointercancel', 'keyup', 'blur']) addEventListener(n, he);
+$('view').addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !$('view').contains(document.activeElement)) render(); }, 0));
 document.addEventListener('contextmenu', e => { if (e.target.closest?.('[data-hold]')) e.preventDefault(); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !sheetOpen() && ['pw', 'name', 'email'].includes(e.target.id)) A.auth(); if (!sheetOpen()) return; if (e.key === 'Escape') hide();
