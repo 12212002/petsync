@@ -35,7 +35,9 @@ export function toMs(day, hm, tz) {
 // ---- Slots: one scheduled occurrence of a task, with one fixed ID ----
 export function slotsFor(task, day, tz) {
   const s = task.sched, out = [];
-  const add = (id, due) => { if (due >= (task.createdAt || 0) - MIN) out.push({ id: `${task.id}_${id}`, task, day, due }); };
+  // A new task counts from the start of the day it was made, so a time that already passed today still shows up.
+  const floor = task.from ?? (task.createdAt ? toMs(dayKey(task.createdAt, tz), '00:00', tz) : 0);
+  const add = (id, due) => { if (due >= floor - MIN) out.push({ id: `${task.id}_${id}`, task, day, due }); };
   if (task.active === false) return out;
   if (s.mode === 'times' && s.days.includes(weekday(day))) for (const t of s.times) add(`${day}_${t.replace(':', '')}`, toMs(day, t, tz));
   if (s.mode === 'everyDays') { const d = dayNum(day) - dayNum(s.start); if (d >= 0 && d % s.n === 0) add(`${day}_${s.times[0].replace(':', '')}`, toMs(day, s.times[0], tz)); }
@@ -55,6 +57,11 @@ export function agenda(tasks, day, tz, done) {
       for (let i = 1; i < Math.min(t.sched.n, 7); i++) out.push(...slotsFor(t, addDays(day, -i), tz).filter(s => !isDone(done, s.id)));
   }
   return out.sort((a, b) => a.due - b.due);
+}
+// Slots passed over because a later time for the same task has already come round.
+export function missedIds(slots, now) {
+  const latest = {}; for (const s of slots) if (s.due <= now) latest[s.task.id] = Math.max(latest[s.task.id] ?? -Infinity, s.due);
+  return new Set(slots.filter(s => s.due < (latest[s.task.id] ?? -Infinity)).map(s => s.id));
 }
 export function nextSlot(tasks, now, tz, done) {
   const day = dayKey(now, tz); let best = null;
@@ -76,7 +83,9 @@ export function resolveTap(tasks, { now, tz, done, uid }) {
   const day = dayKey(now, tz), live = tasks.filter(t => t.active !== false);
   const any = live.filter(t => t.sched.mode === 'anytime');
   const slots = agenda(live, day, tz, done);
-  const open = slots.filter(s => !isDone(done, s.id) && s.due - now <= earlyWindow(s.task)).map(s => {
+  // A missed time is skipped once a later time for the same task has come round, so one tap never fills in an old feeding.
+  const latest = {}; for (const s of slots) if (s.due <= now) latest[s.task.id] = Math.max(latest[s.task.id] ?? -Infinity, s.due);
+  const open = slots.filter(s => !isDone(done, s.id) && s.due - now <= earlyWindow(s.task) && s.due >= (latest[s.task.id] ?? -Infinity)).map(s => {
     const who = assignee(s.task, s.day); let score = Math.abs(now - s.due) / MIN;
     if (who) score += who === uid ? -20 : 20;
     return { ...s, score };
