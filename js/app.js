@@ -251,8 +251,8 @@ function notifyCard() {
     unsupported: "This browser can't show notifications from websites.",
     denied: 'Notifications are blocked for PetSync. Turn them on in your phone settings, then come back here.',
     waiting: "Notifications aren't set up yet. Once the household owner finishes setup on GitHub, a button appears here within a few minutes.",
-    off: 'Get a heads-up about 10 minutes before each task, and a reminder if it is still not logged an hour after.',
-    on: "On for this phone. You'll get a heads-up about 10 minutes before each task, and a reminder if nobody has logged it an hour after."
+    off: 'Get a heads-up about 5 minutes before each task, and a reminder if it is still not logged an hour after.',
+    on: "On for this phone. You'll get a heads-up about 5 minutes before each task, and a reminder if nobody has logged it an hour after."
   }[N.state] || 'Checking…';
   return `<div class="card"><p>${msg}</p>${N.state === 'off' ? btn('pushon', 'Turn on notifications', 'first') : ''}${N.state === 'on' ? btn('pushtest', 'Test on this phone', 'first') + btn('pushoff', 'Turn off on this phone', 'soft') : ''}${role() === 'owner' && !isDemo ? btn('pushall', 'Send a test to everyone', N.state === 'on' ? 'soft' : 'first') + '<p class="note" style="margin-top:8px">Goes to every phone that has notifications turned on, usually within 5 to 10 minutes.</p>' : ''}</div>`;
 }
