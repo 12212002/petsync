@@ -44,26 +44,50 @@ export function slotsFor(task, day, tz) {
   if (s.mode === 'everyDays') { const d = dayNum(day) - dayNum(s.start); if (d >= 0 && d % s.n === 0) atTimes(); }
   if (s.mode === 'weeks') { const d = dayNum(day) - dayNum(weekAnchor(s)); if (d >= 0 && d % (7 * s.n) === 0) atTimes(); }
   if (s.mode === 'monthly' && +day.slice(8) === Math.min(s.date, monthDays(day))) atTimes();
-  if (s.mode === 'hours') {
+  if (s.mode === 'hours' && s.n >= 1) {
     const step = s.n * HOUR, a = toMs(day, '00:00', tz), b = toMs(addDays(day, 1), '00:00', tz);
-    for (let k = Math.max(0, Math.ceil((a - s.anchor) / step)); s.anchor + k * step < b; k++) add(`i${k}`, s.anchor + k * step);
+    for (let k = Math.max(0, Math.ceil((a - s.anchor) / step)); s.anchor + k * step < b; k++) add(`i${(s.base || 0) + k}`, s.anchor + k * step); // base keeps IDs unique after the schedule is changed
   }
   return out;
 }
 // First chosen weekday on or after the start date, for "every few weeks".
-export const weekAnchor = s => { let d = s.start; while (weekday(d) !== s.day) d = addDays(d, 1); return d; };
+export const weekAnchor = s => { let d = s.start; for (let i = 0; i < 6 && weekday(d) !== s.day; i++) d = addDays(d, 1); return d; };
 export const monthDays = day => new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0)).getUTCDate();
 const spaced = s => (s.mode === 'everyDays' && s.n > 1) || s.mode === 'weeks' || s.mode === 'monthly';
 export const isDone = (done, id) => done.get(id)?.status === 'done';
+// After a time is changed, the new slot counts as handled while the entry it replaced is still marked done.
+const covered = (done, s) => { const c = s.task.covers?.[s.id]; return !!c && isDone(done, c); };
+export const CARRY = 3 * HOUR; // how long a late-evening task stays open past midnight
 // Today's slots, plus weekly or monthly jobs missed in the last few days so they don't vanish.
-export function agenda(tasks, day, tz, done) {
+// Pass `now` to also keep last night's unfinished tasks for a few hours after midnight.
+export function agenda(tasks, day, tz, done, now = null) {
   const out = [];
   for (const t of tasks) {
     out.push(...slotsFor(t, day, tz));
     if (spaced(t.sched))
       for (let i = 1; i < (t.sched.mode === 'everyDays' ? Math.min(t.sched.n, 7) : 7); i++) out.push(...slotsFor(t, addDays(day, -i), tz).filter(s => !isDone(done, s.id)));
+    else if (now !== null) out.push(...slotsFor(t, addDays(day, -1), tz).filter(s => !isDone(done, s.id) && now - s.due <= CARRY));
   }
-  return out.sort((a, b) => a.due - b.due);
+  return out.filter(s => !covered(done, s)).sort((a, b) => a.due - b.due);
+}
+// Works out which new slots replace ones already done, so changing a time never reopens a finished task.
+// Returns { newSlotId: doneSlotId } for the last week.
+export function coversAfterEdit(task, sched, day, tz, done) {
+  const week = t => Array.from({ length: 7 }, (_, i) => addDays(day, -i)).flatMap(d => slotsFor(t, d, tz));
+  const old = week(task), next = week({ ...task, sched }), oldIds = new Set(old.map(s => s.id)), nextIds = new Set(next.map(s => s.id)), nextDays = new Set(next.map(s => s.day));
+  const entry = id => { const c = task.covers?.[id]; return isDone(done, id) ? id : c && isDone(done, c) ? c : null; };
+  const out = {}, pairs = [], used = new Set();
+  for (const s of next) if (oldIds.has(s.id) && !isDone(done, s.id) && entry(s.id)) out[s.id] = entry(s.id);
+  for (const a of old) if (entry(a.id) && !nextIds.has(a.id)) for (const b of next) {
+    const same = a.day === b.day;
+    // Another day only matches in the past, so moving a job never hides one that is due today.
+    if (!oldIds.has(b.id) && (same || (b.day < day && !nextDays.has(a.day)))) pairs.push({ a, b, cost: Math.abs(a.due - b.due) + (same ? 0 : 30 * DAY) });
+  }
+  for (const { a, b } of pairs.sort((x, y) => x.cost - y.cost)) {
+    if (used.has(a.id) || used.has(b.id)) continue; used.add(a.id); used.add(b.id);
+    if (!isDone(done, b.id)) out[b.id] = entry(a.id);
+  }
+  return out;
 }
 // Slots passed over because a later time for the same task has already come round.
 export function missedIds(slots, now) {
@@ -73,40 +97,59 @@ export function missedIds(slots, now) {
 export function nextSlot(tasks, now, tz, done) {
   const day = dayKey(now, tz); let best = null;
   for (const t of tasks) for (let i = 0; i < 380; i++) {
-    const s = slotsFor(t, addDays(day, i), tz).find(x => x.due > now && !isDone(done, x.id));
+    const s = slotsFor(t, addDays(day, i), tz).find(x => x.due > now && !isDone(done, x.id) && !covered(done, x));
     if (s) { if (!best || s.due < best.due) best = s; break; }
   }
   return best;
 }
-export function assignee(task, day) {
-  const a = task.assign || {}, ids = a.ids || [];
-  if (!ids.length || a.mode === 'anyone' || !a.mode) return null;
-  return a.mode === 'turns' ? ids[((dayNum(day) % ids.length) + ids.length) % ids.length] : ids[0];
+// Counts the days a task falls on, so turns move on each time and not by the calendar.
+function turnNumber(s, day) {
+  const d = dayNum(day);
+  if (s?.mode === 'everyDays') return Math.floor((d - dayNum(s.start)) / s.n);
+  if (s?.mode === 'weeks') return Math.floor((d - dayNum(weekAnchor(s))) / (7 * s.n));
+  if (s?.mode === 'monthly') return +day.slice(0, 4) * 12 + +day.slice(5, 7);
+  if (s?.mode === 'times' && s.days.length < 7) return Math.floor((d + 4) / 7) * s.days.length + s.days.filter(x => x < weekday(day)).length;
+  return d;
+}
+// With `members`, turns follow who is in the household now, not who was there when the task was saved.
+export function assignee(task, day, members = null, now = Date.now()) {
+  const a = task.assign || {}; let ids = a.ids || [];
+  if (a.mode === 'person') return ids[0] && (!members || members.some(m => m.id === ids[0])) ? ids[0] : null;
+  if (a.mode !== 'turns') return null;
+  if (members) ids = members.filter(m => m.role !== 'sitter' && !(m.accessUntil && m.accessUntil < now)).map(m => m.id).sort();
+  return ids.length ? ids[((turnNumber(task.sched, day) % ids.length) + ids.length) % ids.length] : null;
 }
 export const earlyWindow = t => t.sched.mode === 'hours' ? Math.min(2 * HOUR, t.sched.n * HOUR / 2) : 2 * HOUR;
 
 // ---- The smart part: what does this tap mean, right now, for this person? ----
-export function resolveTap(tasks, { now, tz, done, uid }) {
+const RECENT = 10 * MIN, loggedAt = c => c.clientAt || c.at;
+export function resolveTap(tasks, { now, tz, done, uid, members = null }) {
   const day = dayKey(now, tz), live = tasks.filter(t => t.active !== false);
   const any = live.filter(t => t.sched.mode === 'anytime');
-  const slots = agenda(live, day, tz, done);
+  const slots = agenda(live, day, tz, done, now), ids = new Set(live.map(t => t.id));
+  const finished = [...done.values()].filter(c => c.status === 'done' && ids.has(c.taskId));
   // A missed time is skipped once a later time for the same task has come round, so one tap never fills in an old feeding.
   const latest = {}; for (const s of slots) if (s.due <= now) latest[s.task.id] = Math.max(latest[s.task.id] ?? -Infinity, s.due);
   const open = slots.filter(s => !isDone(done, s.id) && s.due - now <= earlyWindow(s.task) && s.due >= (latest[s.task.id] ?? -Infinity)).map(s => {
-    const who = assignee(s.task, s.day); let score = Math.abs(now - s.due) / MIN;
+    const who = assignee(s.task, s.day, members, now); let score = Math.abs(now - s.due) / MIN;
     if (who) score += who === uid ? -20 : 20;
     return { ...s, score };
   }).sort((a, b) => a.score - b.score);
   if (open.length) {
     const best = open[0], seen = new Set([best.task.id]), near = [best];
     for (const s of open.slice(1)) if (s.score <= best.score + 20 && !seen.has(s.task.id)) { seen.add(s.task.id); near.push(s); }
+    // A second tap must not quietly log the next thing on the list. Warn when a scheduled task was only just logged,
+    // or when a finished one fits this moment better than one that isn't due yet.
+    const sched = finished.filter(c => c.due && !c.extra), off = c => Math.abs(now - c.due);
+    const again = sched.filter(c => now - loggedAt(c) < RECENT).sort((a, b) => loggedAt(b) - loggedAt(a))[0]
+      || (best.due > now && sched.filter(c => off(c) <= best.due - now).sort((a, b) => off(a) - off(b))[0]);
+    if (again) { const one = new Set(); return { action: 'done', entry: again, slots: open.filter(s => !one.has(s.task.id) && one.add(s.task.id)), any }; }
     if (near.length > 1) return { action: 'choose', slots: near, any };
     if (best.score > 180 && any.length) return { action: 'choose', slots: [best], any };
     return { action: 'log', slot: best };
   }
   if (any.length === 1 && live.length === 1) return { action: 'any', task: any[0] };
-  const ids = new Set(live.map(t => t.id));
-  const last = [...done.values()].filter(c => c.status === 'done' && c.day === day && ids.has(c.taskId)).sort((a, b) => b.at - a.at)[0];
+  const last = finished.filter(c => c.day === day || now - loggedAt(c) < RECENT).sort((a, b) => loggedAt(b) - loggedAt(a))[0];
   if (any.length) return any.length === 1 && !last ? { action: 'any', task: any[0] } : { action: 'choose', slots: [], any, last };
   if (last) return { action: 'done', entry: last };
   const next = nextSlot(live, now, tz, done);

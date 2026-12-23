@@ -62,6 +62,8 @@ service cloud.firestore {
         }
         allow read: if active(hid);
         allow create: if signedIn() && id == uid() && (foundsHousehold() || joinsByInvite());
+        // Someone whose access ended still has a member record, so a new invitation replaces it.
+        allow update: if signedIn() && id == uid() && resource.data.role != 'owner' && joinsByInvite();
         // People edit their own name and photo. Admins change roles. Nobody changes the owner.
         allow update: if (active(hid) && id == uid() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'photo']))
           || (admin(hid) && resource.data.role != 'owner'

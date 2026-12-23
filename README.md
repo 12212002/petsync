@@ -45,11 +45,11 @@ One tag per place works best. A tag on the food container that only logs feeding
 | Situation | Result |
 | --- | --- |
 | Something is due | Logged straight away under the phone owner's name, with an Undo button |
-| Already done | A warning with who did it and when. Nothing is logged |
+| Already done | A warning with who did it and when. Nothing is logged. If you did something else, press **I did something else** |
 | Two things are due together | Asks which one |
 | Medication | Always asks, shows the last recorded dose and needs a hold to confirm |
 | Phone isn't signed in | Asks for sign-in once, then logs the tap |
-| No connection | Saved on the phone and shared when PetSync is open and online. Medication is never saved offline |
+| No connection | Saved on the phone and shared when PetSync is open and online. Medication is never saved offline. The phone must have opened PetSync online before |
 
 To make a tag ask first every time, turn on **Ask me before saving each tap** for that tag.
 
