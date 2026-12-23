@@ -11,8 +11,8 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 
 .hero{position:relative;height:270px;background:#F3C6A8;overflow:hidden}
 .hero>svg,.hero>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.photo{position:absolute;left:14px;top:14px;min-height:44px;padding:0 14px;border-radius:22px;background:#F8F7F3;color:#203C32;font-weight:600;font-size:14px;display:flex;align-items:center;gap:6px;cursor:pointer}
-.photo input{position:absolute;opacity:0;width:1px;height:1px}.photo:focus-within{outline:3px solid #203C32}
+.photo{position:absolute;right:8px;top:14px;width:44px;height:44px;padding:0;background:none;color:#203C32;display:grid;place-items:center;cursor:pointer}.photo::before{content:"";position:absolute;inset:5px;border-radius:50%;background:#F8F7F3;box-shadow:0 1px 4px #0003}.photo svg.i{position:relative;width:18px;height:18px}
+.photo input,.filebtn input{position:absolute;opacity:0;width:1px;height:1px}.photo:focus-within,.filebtn:focus-within{outline:3px solid var(--main)}
 .lead{position:relative;margin:-44px 16px 0;background:var(--main);color:var(--on);border-radius:28px;padding:20px;display:grid;grid-template-columns:1fr 92px;gap:14px;align-items:center;box-shadow:0 10px 28px #203c3226}
 .lead h2{font-size:29px}.lead p{margin-top:8px;font-size:15px}
 .ring{position:relative;width:92px;height:92px}.ring svg{transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:9;stroke:currentColor}.ring .bg{opacity:.2}.ring .fg{stroke:light-dark(#F3C6A8,#203C32);stroke-linecap:round;transition:stroke-dashoffset .9s cubic-bezier(.3,1.3,.5,1)}
@@ -109,7 +109,7 @@ nav button{min-height:50px;font-size:11.5px;gap:2px;font-weight:600}nav button s
 @media(min-width:560px){body{background:color-mix(in srgb,var(--bg) 70%,#7a8f80)}#app{box-shadow:0 0 0 .5px var(--line),0 20px 60px #0002}}
 @media (prefers-reduced-motion:reduce){#view.tabin{animation:none}}
 .lead h2{font-size:clamp(22px,6.6vw,28px)}
-.photo.move{left:auto;right:14px}
+.btn.withic{display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}.btn.withic svg.i{width:20px;height:20px}
 .crop{position:relative;overflow:hidden;margin-top:16px;border-radius:20px;background:#F3C6A8;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.crop:active{cursor:grabbing}
 .crop img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .crop::after{content:"";position:absolute;left:var(--side);right:var(--side);bottom:0;height:var(--card);border-radius:14px 14px 0 0;background:#203C3299;pointer-events:none}
