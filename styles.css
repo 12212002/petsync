@@ -115,3 +115,4 @@ nav button{min-height:50px;font-size:11.5px;gap:2px;font-weight:600}nav button s
 .crop::after{content:"";position:absolute;left:var(--side);right:var(--side);bottom:0;height:var(--card);border-radius:14px 14px 0 0;background:#203C3299;pointer-events:none}
 #cropzoom{padding:0;accent-color:var(--main)}
 .phones{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:24px;padding:4px;border-radius:18px;background:var(--sage)}.phones button{min-height:48px;border-radius:14px;display:grid;place-items:center;color:var(--quiet)}.phones [aria-pressed=true]{background:var(--main);color:var(--on)}.phones svg{width:26px;height:26px}
+.titled{display:flex;align-items:center;gap:12px}.todaybtn{min-height:44px;padding:0 16px;border-radius:22px;background:var(--main);color:var(--on);font-weight:600;font-size:15px}.todaybtn[data-on]{background:var(--card);color:inherit}
