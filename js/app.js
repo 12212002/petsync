@@ -324,7 +324,7 @@ function taskForm(t) {
 <div data-for="everyOther fewDays fewWeeks"><label class="f">Starting from<input id="tstart" type="date" value="${s.start || today()}"></label></div>
 <div data-for="hours"><label class="f">First one today at<input id="tanchor" type="time" value="${s.anchor ? hm24(s.anchor) : '08:00'}"></label></div>
 <p class="note" id="tsum" style="margin-top:10px"></p>
-${field('tamount', 'Usual amount, dose or length', t.amount, 'maxlength="60" placeholder="1 cup"')}${area('tnote', 'Instructions', t.note)}${select('tassign', 'Whose job?', [['anyone', 'Anyone'], ['turns', 'Take turns each day'], ...S.members.filter(m => m.role !== 'sitter' || !m.accessUntil || m.accessUntil > now()).map(m => ['p:' + m.id, m.name])], a.mode === 'person' ? 'p:' + a.ids[0] : a.mode)}<p class="note" style="margin-top:8px">Whoever taps is the person recorded, even if it was someone else's turn.</p>${btn('savetask', 'Save task', 'first')}${btn('close', 'Cancel', 'soft')}${t.id ? hold('deltask:' + t.id, 'Hold to remove this task') : ''}`); modes();
+${field('tamount', 'Usual amount, dose or length', t.amount, 'maxlength="60" placeholder="1 cup"')}${area('tnote', 'Instructions', t.note)}${select('tassign', 'Whose job?', [['anyone', 'Anyone'], ['turns', 'Take turns each day'], ...S.members.filter(m => m.role !== 'sitter' || !m.accessUntil || m.accessUntil > now()).map(m => ['p:' + m.id, m.name])], a.mode === 'person' ? 'p:' + a.ids[0] : a.mode)}<div id="turnbox" hidden><p class="f">Who takes turns?</p><div class="list" style="margin-top:8px">${S.members.filter(m => !(m.accessUntil && m.accessUntil < now())).map(m => `<label class="pick"><input type="checkbox" class="tp" value="${m.id}" ${(a.mode === 'turns' && a.chosen ? a.ids.includes(m.id) : m.role !== 'sitter') ? 'checked' : ''}><span>${esc(m.name)}${m.role === 'sitter' ? '<br><small>Pet sitter</small>' : ''}</span></label>`).join('')}</div><p class="note" id="turnsum" style="margin-top:8px"></p></div><p class="note" style="margin-top:8px">Whoever taps is the person recorded, even if it was someone else's turn.</p>${btn('savetask', 'Save task', 'first')}${btn('close', 'Cancel', 'soft')}${t.id ? hold('deltask:' + t.id, 'Hold to remove this task') : ''}`); modes();
 }
 // Reads the form into a schedule, or returns an error message.
 function readSched() {
@@ -343,8 +343,20 @@ function readSched() {
 let form = null;
 const hm24 = ms => { const m = L.minuteOfDay(ms, tz()); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 const modes = () => { const m = $('tmode')?.value; if (!m) return; for (const e of document.querySelectorAll('[data-for]')) e.hidden = !e.dataset.for.split(' ').includes(m);
-  if ($('tnlabel')) $('tnlabel').textContent = { fewDays: 'Every how many days?', fewWeeks: 'Every how many weeks?', hours: 'Every how many hours?' }[m] || 'Every how many?';
+  turns(); if ($('tnlabel')) $('tnlabel').textContent = { fewDays: 'Every how many days?', fewWeeks: 'Every how many weeks?', hours: 'Every how many hours?' }[m] || 'Every how many?';
   const x = readSched(), sum = $('tsum'); if (sum) { sum.textContent = typeof x === 'string' ? '' : `Repeats ${schedText(x)}.${x.mode === 'anytime' ? '' : ` Next: ${nextText(x)}.`}`; } };
+// Everyone ticked means "whoever lives here", so someone who joins later is included too.
+function readTurns() {
+  const ids = [...document.querySelectorAll('.tp:checked')].map(x => x.value).sort(), all = L.turnIds({}, S.members, now());
+  return ids.join() === all.join() ? { mode: 'turns', ids } : { mode: 'turns', ids, chosen: true };
+}
+function turns() {
+  const box = $('turnbox'); if (!box) return; box.hidden = val('tassign') !== 'turns'; if (box.hidden) return;
+  const assign = readTurns(), sched = readSched(), t = { id: 'preview', sched, assign, createdAt: now() }; let out = [];
+  if (!assign.ids.length) { $('turnsum').textContent = 'Choose at least one person.'; return; }
+  if (typeof sched !== 'string' && sched.mode !== 'anytime') for (let i = 0; i < 380 && out.length < 3; i++) { const d = L.addDays(today(), i); if (L.slotsFor(t, d, tz()).length) out.push(`${who(L.assignee(t, d, S.members, now()))} ${dayWord(d)}`); }
+  $('turnsum').textContent = `${out.length ? `${out.join(', then ')}. ` : ''}${assign.chosen ? 'Only these people get its reminders.' : 'Everyone gets its reminders, and new members join in.'}`;
+}
 const nextText = sch => { const n = L.nextSlot([{ id: 'preview', sched: sch, createdAt: now() }], now(), tz(), new Map()); return n ? `${dayWord(n.day)} at ${time(n.due)}` : 'none in the next year'; };
 // The time as this phone writes it, or 24-hour when the form couldn't read that back.
 const hmField = hm => { const x = hmText(hm); return parseTimes(x)?.[0] === hm ? x : hm; };
@@ -426,8 +438,8 @@ const A = {
   add(id) { const t = S.tasks.find(x => x.id === id); if (t) openSlot({ ...anySlot(t), more: t.sched.mode !== 'anytime' }); },
   newtask() { taskForm({ ...blankTask, petId: petOf(S.pet)?.id || S.pets[0]?.id, sched: { mode: 'times', times: ['08:00'], days: [0, 1, 2, 3, 4, 5, 6] } }); }, task(id) { const t = S.tasks.find(x => x.id === id); if (t && admin()) taskForm(t); },
   async savetask() {
-    if (!need('tname', 'Name the task.')) return; const s = readSched(); if (typeof s === 'string') return toast(s);
-    const a = val('tassign'), assign = a.startsWith('p:') ? { mode: 'person', ids: [a.slice(2)] } : a === 'turns' ? { mode: 'turns', ids: S.members.filter(x => x.role !== 'sitter').map(x => x.id).sort() } : { mode: 'anyone', ids: [] }, id = form.id || randomId(20);
+    if (!need('tname', 'Name the task.')) return; const s = readSched(); if (typeof s === 'string') return toast(s); if (val('tassign') === 'turns' && !document.querySelector('.tp:checked')) return toast('Choose who takes turns.');
+    const a = val('tassign'), assign = a.startsWith('p:') ? { mode: 'person', ids: [a.slice(2)] } : a === 'turns' ? readTurns() : { mode: 'anyone', ids: [] }, id = form.id || randomId(20);
     const t = { type: val('ttype'), name: val('tname'), petId: val('tpet') || form.petId, sched: s, amount: val('tamount'), note: val('tnote'), assign, active: true, createdAt: form.createdAt || now(), ...(form.from ? { from: form.from } : {}), covers: form.id ? L.coversAfterEdit(form, s, today(), tz(), S.done) : {} }; const all = S.tags.length === 1 && !form.id ? S.tags[0] : null;
     if (await attempt(() => db.write([['set', H('tasks/' + id), t], ...(all ? [['update', H('tags/' + all.id), { taskIds: [...all.taskIds, id] }]] : [])]), all ? `Saved, and added to “${all.name}”.` : 'Task saved.')) hide();
   },
@@ -507,7 +519,7 @@ document.addEventListener('change', async e => {
   const t = e.target, id = t.id;
   if (id === 'person') { S.person = t.value; t.blur(); render(true); } if (id === 'petfilter') { S.pet = t.value; t.blur(); render(true); } if (id === 'date') { S.date = t.value; t.blur(); followActivity(); render(true); }
   if (id === 'theme') { ls.set('theme', t.value); theme(); } if (id === 'sure') $('medgo').disabled = !t.checked; if (id === 'why' || id === 'xs') $('xgo').disabled = !($('why').value && $('xs').checked);
-  if (['tmode', 'tn', 'twday', 'tdate', 'ttimes', 'tstart', 'tanchor'].includes(id) || id?.match(/^d[0-6]$/)) modes(); if (id === 'irole') $('iuntilbox').hidden = t.value !== 'sitter'; if (id === 'ttype' && !val('tname')) $('tname').value = L.TYPES[t.value].name;
+  if (['tmode', 'tn', 'twday', 'tdate', 'ttimes', 'tstart', 'tanchor'].includes(id) || id?.match(/^d[0-6]$/)) modes(); if (id === 'tassign' || t.classList.contains('tp')) turns(); if (id === 'irole') $('iuntilbox').hidden = t.value !== 'sitter'; if (id === 'ttype' && !val('tname')) $('tname').value = L.TYPES[t.value].name;
   if (id === 'petphoto' && t.files[0]) { const f = t.files[0], pet = t.dataset.pet; t.value = ''; let photo; try { photo = await shrink(f); } catch (x) { console.error(x); return toast("That photo couldn't be opened. Try a different one."); } cropSheet(pet, photo, photoPos()); }
 });
 let ht; const hs = b => { if (b.disabled) return; b.classList.add('on'); clearTimeout(ht); ht = setTimeout(() => { b.classList.remove('on'); run(b.dataset.hold); }, 900); }, he = () => { clearTimeout(ht); const b = document.querySelector('.hold.on'); if (b) { b.classList.remove('on'); toast('Keep holding for a second.'); } };

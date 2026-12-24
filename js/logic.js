@@ -116,12 +116,17 @@ function turnNumber(s, day) {
   if (s?.mode === 'times' && s.days.length < 7) return Math.floor((d + 4) / 7) * s.days.length + s.days.filter(x => x < weekday(day)).length;
   return d;
 }
+// Who shares a task by turns: the people chosen for it, or everyone except pet sitters. People who left are skipped.
+export function turnIds(a, members, now = Date.now()) {
+  const here = members.filter(m => !(m.accessUntil && m.accessUntil < now));
+  return here.filter(m => a.chosen ? a.ids.includes(m.id) : m.role !== 'sitter').map(m => m.id).sort();
+}
 // With `members`, turns follow who is in the household now, not who was there when the task was saved.
 export function assignee(task, day, members = null, now = Date.now()) {
   const a = task.assign || {}; let ids = a.ids || [];
   if (a.mode === 'person') return ids[0] && (!members || members.some(m => m.id === ids[0])) ? ids[0] : null;
   if (a.mode !== 'turns') return null;
-  if (members) ids = members.filter(m => m.role !== 'sitter' && !(m.accessUntil && m.accessUntil < now)).map(m => m.id).sort();
+  if (members) ids = turnIds(a, members, now);
   return ids.length ? ids[((turnNumber(task.sched, day) % ids.length) + ids.length) % ids.length] : null;
 }
 // How early a tap still counts for a scheduled time, and how late it goes to the missed time before the next one. Medication stays strict.
