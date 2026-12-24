@@ -81,6 +81,7 @@ Never paste the Firebase key into a chat, an email or any file in the repository
 
 ## Good to know
 
+- **Taking turns:** when you edit a task, set **Whose job?** to **Take turns each day** and tick the people who share it. Only they get its reminders, unless none of them has notifications on.
 - **Refresh:** pull any page down from the top, or press **Settings > Reload PetSync**. The whole page reloads, with the newest entries and the newest version of the app.
 - **iPhone sign-in:** taps open in Safari, so sign in there. The Home Screen app keeps a separate sign-in. Safari can forget a website that nobody has touched for seven days of use, so press **Done** after a tap now and then.
 - **Calendar reminders:** open **Schedule > Add reminders to my phone calendar**. The calendar doesn't know when a task is already done. If you change the schedule, delete the old events and export again.

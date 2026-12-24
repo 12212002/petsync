@@ -73,7 +73,7 @@ async function run(env, now, turn = 0) {
 
     const go = []; let cost = 2; // saving the list, and clearing out old phones at the end
     for (const r of plan(new Set(notified.map(x => x.id)))) {
-      const to = live.filter(p => !r.to || r.to.includes(p.data.uid));
+      let to = live.filter(p => !r.to || r.to.includes(p.data.uid)); if (!to.length) to = live; // nobody responsible has notifications on, so tell everyone
       if (cost + to.length > left()) { n.waiting++; continue; } cost += to.length; go.push({ r, to });
     }
     for (const { r, to } of await claimed(go.map(({ r }) => ({ set: at('notified/' + r.id), fields: { at: time(now) }, onlyIfNew: true })), go)) await send(to, r.msg);

@@ -38,6 +38,7 @@ async function notifyHousehold(h) {
   for (const s of subs) if (!members.has(s.data().uid)) await s.ref.delete(); // removed members stop getting notifications
 
   const push = async (msg, to) => {
+    if (to && !live.some(s => to.includes(s.data().uid))) to = null; // nobody responsible has notifications on, so tell everyone
     for (const s of live) {
       if (to && !to.includes(s.data().uid)) continue;
       try { await webpush.sendNotification(JSON.parse(s.data().sub), JSON.stringify({ ...msg, url: appUrl }), { TTL: 3600 }); sent++; }
