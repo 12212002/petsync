@@ -529,23 +529,25 @@ const loadedVersion = appVersion(), wait = ms => new Promise(r => setTimeout(r, 
 // A phone with a camera cutout needs a longer pull, so the check mark draws below it.
 const notch = () => Math.max(0, (parseFloat(getComputedStyle($('ptr')).paddingTop) || 26) - 26), pullNeeded = () => 84 + .6 * notch(), openTo = () => 116 + notch();
 function pullTo(px, ease) { const v = $('view'), p = $('ptr'); v.classList.toggle('settle', !!ease); v.style.transform = px ? `translateY(${px}px)` : ''; p.style.top = v.offsetTop + 'px'; p.hidden = false; const logo = p.firstElementChild; /* The logo rides just above the page, so its check mark is in view while it draws. */ logo.classList.toggle('settle', !!ease); logo.style.transform = `translateY(${Math.min(0, px - openTo() + 12)}px)`; const from = 29 + .65 * notch(); p.style.setProperty('--p', Math.min(1, px / 42)); /* The paw shows first, then its check mark draws itself. A finished check means let go. */ p.style.setProperty('--c', Math.min(1, Math.max(0, (px - from) / (pullNeeded() - from)))); }
+const closePull = async () => { refreshing = false; render(); pullTo(0, true); await wait(300); $('ptr').classList.remove('go'); $('ptr').hidden = true; $('view').classList.remove('settle'); };
 async function refresh() {
   refreshing = true; $('ptr').hidden = false; pullTo(openTo(), true); $('ptr').classList.add('go'); try { navigator.vibrate?.(10); } catch { /* not supported */ }
-  const off = !navigator.onLine && !isDemo, began = now();
-  try {
-    if (!off) {
-      const [current, latest] = await Promise.race([Promise.all([loadedVersion, appVersion()]), wait(4000).then(() => ['', ''])]);
-      if (current && latest && current !== latest && !running.size && !sheetOpen()) { await Promise.race([Promise.allSettled(['./', 'styles.css', 'js/app.js', 'js/ui.js', 'js/logic.js', 'js/store.js', 'js/config.js', 'js/qrcode.js'].map(f => fetch(f, { cache: 'reload' }))), wait(5000)]); await wait(Math.max(0, 1100 - (now() - began))); return location.reload(); }
-      if (!running.size) { await Promise.race([db.refresh(), wait(4000)]); for (let i = 0; i < 20 && S.stale; i++) await wait(200); }
-    }
-    await wait(Math.max(0, 1100 - (now() - began)));
-  } catch (e) { console.error(e); }
-  refreshing = false; render(); pullTo(0, true); await wait(300); $('ptr').classList.remove('go'); $('ptr').hidden = true; $('view').classList.remove('settle');
-  if (off) toast("You're offline. This is the last copy saved on this phone.");
+  const began = now();
+  if (!navigator.onLine && !isDemo) { await wait(1100); await closePull(); return toast("You're offline. This is the last copy saved on this phone."); }
+  // A new version is fetched past the browser's own cache first, so the reload is sure to use it.
+  const [current, latest] = await Promise.race([Promise.all([loadedVersion, appVersion()]), wait(4000).then(() => ['', ''])]);
+  if (latest && current !== latest) await Promise.race([Promise.allSettled(['./', 'styles.css', 'js/app.js', 'js/ui.js', 'js/logic.js', 'js/store.js', 'js/config.js', 'js/qrcode.js'].map(f => fetch(f, { cache: 'reload' }))), wait(5000)]);
+  for (let i = 0; i < 50 && running.size; i++) await wait(100); // let anything being saved finish
+  await wait(Math.max(0, 700 - (now() - began)));
+  // index.html reads this to keep the logo in place while the page loads again.
+  try { sessionStorage.setItem('petsync.pull', JSON.stringify({ at: now(), y: openTo(), logo: $('ptr').innerHTML, style: $('ptr').style.cssText })); } catch { /* the logo just won't carry over */ }
+  location.reload();
 }
+// After a pull, the logo stays until the newest entries are in.
+async function finishPull() { if (!refreshing) return; const began = now(); while (!ready() && screen() === 'wait' && now() - began < 8000 || !ready() && S.hid && now() - began < 4000) await wait(100); await wait(250); await closePull(); }
 {
   const v = $('view'); let x0 = 0, y0 = null, px = 0, on = false, reach = 150;
-  $('ptr').innerHTML = `<div>${PAW}</div>`; $('ptr').hidden = true;
+  refreshing = $('ptr').classList.contains('go'); if (!refreshing) { $('ptr').innerHTML = `<div>${PAW}</div>`; $('ptr').hidden = true; } finishPull();
   const stopPull = () => { if (on) { on = false; px >= pullNeeded() ? refresh() : (pullTo(0, true), setTimeout(() => { if (!on && !refreshing) { $('ptr').hidden = true; v.classList.remove('settle'); } }, 300)); } y0 = null; px = 0; };
   v.addEventListener('touchstart', e => { y0 = null; if (refreshing || e.touches.length > 1 || S.tab !== 'home' || $('app').classList.contains('bare') || v.scrollTop > 0) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   v.addEventListener('touchmove', e => {
