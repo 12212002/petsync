@@ -1,6 +1,6 @@
 import * as L from './logic.js';
 import { openStore, isDemo, SERVER, at } from './store.js';
-import { $, esc, ic, LOGOS, DOG, show, hide, sheetOpen, toast, btn, hold, facts, field, select, area, tickArt, randomId, shrink } from './ui.js';
+import { $, esc, ic, LOGOS, DOG, PAW, show, hide, sheetOpen, toast, btn, hold, facts, field, select, area, tickArt, randomId, shrink } from './ui.js';
 
 const ls = { get: k => { try { return localStorage.getItem('petsync.' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('petsync.' + k) : localStorage.setItem('petsync.' + k, v); } catch { /* storage blocked */ } } };
 let db, unsubs = [], lastPct = 0, viewKey = '', pendingSlot = null, after = null;
@@ -285,14 +285,14 @@ function screen() {
   if (!ready() && !(S.house && S.members.length && me())) return 'wait';
   if (!me()) return 'wait'; if (admin() && S.loaded.pets && !S.pets.length) return 'pet'; if (admin() && S.pets.length && S.onb && start[S.onb]) return S.onb; return S.tab;
 }
-let pendingRender = false;
+let pendingRender = false, refreshing = false;
 function render(force) {
   const k = screen(), bare = !V[k];
   // Never redraw a screen while someone is choosing from a dropdown, a date or typing: it would close or reopen the control.
   const ae = document.activeElement;
   if (!force && !bare && viewKey === k && $('view').contains(ae) && ae.matches('select,input,textarea')) { pendingRender = true; return; }
   pendingRender = false; $('app').classList.toggle('bare', bare); $('nav').hidden = bare; $('fab').hidden = bare || !['home', 'activity'].includes(k); $('demo').hidden = !isDemo;
-  const off = !navigator.onLine && !isDemo; $('off').hidden = bare || !(off || (S.stale && ready())); $('off').innerHTML = ic('off') + `<span>${off ? 'Offline. This may be out of date.' : 'Reconnecting. This may be out of date.'}</span>`;
+  const off = !navigator.onLine && !isDemo; $('off').hidden = bare || !(off || (S.stale && ready() && !refreshing)); $('off').innerHTML = ic('off') + `<span>${off ? 'Offline. This may be out of date.' : 'Reconnecting. This may be out of date.'}</span>`;
   if (bare && viewKey === k + S.authMode) return; // don't wipe a form while someone types
   const v = $('view'), same = viewKey === k, strips = same ? [...v.querySelectorAll('.chips')].map(x => x.scrollLeft) : [], top = same ? v.scrollTop : 0, f = document.activeElement?.id; viewKey = bare ? k + S.authMode : k;
   v.innerHTML = k === 'wait' ? '<div class="sk" style="margin-top:80px"></div><div class="sk"></div><div class="sk"></div>' : (V[k] || start[k])(); v.scrollTop = top;
@@ -522,6 +522,39 @@ $('view').addEventListener('scroll', bar, { passive: true });
   sh.addEventListener('touchstart', e => { if (sh.scrollTop > 0 || e.target.closest('input,select,textarea,[data-hold],.crop')) { y0 = null; return; } y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
   sh.addEventListener('touchmove', e => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 4) { sh.classList.add('dragging'); sh.style.transform = `translateY(${dy}px)`; } }, { passive: true });
   sh.addEventListener('touchend', () => { if (y0 === null) return; sh.classList.remove('dragging'); y0 = null; if (dy > 110) { sh.style.transform = 'translateY(100%)'; setTimeout(() => { sh.style.transform = ''; hide(); }, 180); } else sh.style.transform = ''; });
+}
+// Pull Home down to refresh: the logo shows while PetSync gets the newest entries, and the newest app if there is one.
+const appVersion = () => isDemo ? Promise.resolve('') : fetch('sw.js', { cache: 'no-store' }).then(r => r.ok ? r.text() : '').catch(() => '');
+const loadedVersion = appVersion(), wait = ms => new Promise(r => setTimeout(r, ms));
+// A phone with a camera cutout needs a longer pull, so the check mark draws below it.
+const notch = () => Math.max(0, (parseFloat(getComputedStyle($('ptr')).paddingTop) || 26) - 26), pullNeeded = () => 84 + .6 * notch(), openTo = () => 116 + notch();
+function pullTo(px, ease) { const v = $('view'), p = $('ptr'); v.classList.toggle('settle', !!ease); v.style.transform = px ? `translateY(${px}px)` : ''; p.style.top = v.offsetTop + 'px'; p.hidden = false; const logo = p.firstElementChild; /* The logo rides just above the page, so its check mark is in view while it draws. */ logo.classList.toggle('settle', !!ease); logo.style.transform = `translateY(${Math.min(0, px - openTo() + 12)}px)`; const from = 29 + .65 * notch(); p.style.setProperty('--p', Math.min(1, px / 42)); /* The paw shows first, then its check mark draws itself. A finished check means let go. */ p.style.setProperty('--c', Math.min(1, Math.max(0, (px - from) / (pullNeeded() - from)))); }
+async function refresh() {
+  refreshing = true; $('ptr').hidden = false; pullTo(openTo(), true); $('ptr').classList.add('go'); try { navigator.vibrate?.(10); } catch { /* not supported */ }
+  const off = !navigator.onLine && !isDemo, began = now();
+  try {
+    if (!off) {
+      const [current, latest] = await Promise.race([Promise.all([loadedVersion, appVersion()]), wait(4000).then(() => ['', ''])]);
+      if (current && latest && current !== latest && !running.size && !sheetOpen()) { await Promise.race([Promise.allSettled(['./', 'styles.css', 'js/app.js', 'js/ui.js', 'js/logic.js', 'js/store.js', 'js/config.js', 'js/qrcode.js'].map(f => fetch(f, { cache: 'reload' }))), wait(5000)]); await wait(Math.max(0, 1100 - (now() - began))); return location.reload(); }
+      if (!running.size) { await Promise.race([db.refresh(), wait(4000)]); for (let i = 0; i < 20 && S.stale; i++) await wait(200); }
+    }
+    await wait(Math.max(0, 1100 - (now() - began)));
+  } catch (e) { console.error(e); }
+  refreshing = false; render(); pullTo(0, true); await wait(300); $('ptr').classList.remove('go'); $('ptr').hidden = true; $('view').classList.remove('settle');
+  if (off) toast("You're offline. This is the last copy saved on this phone.");
+}
+{
+  const v = $('view'); let x0 = 0, y0 = null, px = 0, on = false, reach = 150;
+  $('ptr').innerHTML = `<div>${PAW}</div>`; $('ptr').hidden = true;
+  const stopPull = () => { if (on) { on = false; px >= pullNeeded() ? refresh() : (pullTo(0, true), setTimeout(() => { if (!on && !refreshing) { $('ptr').hidden = true; v.classList.remove('settle'); } }, 300)); } y0 = null; px = 0; };
+  v.addEventListener('touchstart', e => { y0 = null; if (refreshing || e.touches.length > 1 || S.tab !== 'home' || $('app').classList.contains('bare') || v.scrollTop > 0) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  v.addEventListener('touchmove', e => {
+    if (refreshing) { if (e.cancelable) e.preventDefault(); return; } if (y0 === null) return; const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    // Only a clear downward pull counts, so scrolling and swiping a task still work.
+    if (!on) { if (Math.abs(dx) > 8 && Math.abs(dx) >= dy || dy < -4 || v.scrollTop > 0) { y0 = null; return; } if (dy < 8) return; on = true; $('ptr').hidden = false; reach = 150 + notch(); }
+    if (e.cancelable) e.preventDefault(); px = Math.max(0, reach * (1 - Math.exp(-(dy - 8) / (reach * 1.12)))); pullTo(px);
+  }, { passive: false });
+  v.addEventListener('touchend', stopPull); v.addEventListener('touchcancel', () => { px = 0; stopPull(); });
 }
 $('view').addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !$('view').contains(document.activeElement)) render(); }, 0));
 document.addEventListener('contextmenu', e => { if (e.target.closest?.('[data-hold]')) e.preventDefault(); });

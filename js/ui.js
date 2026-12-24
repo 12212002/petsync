@@ -23,6 +23,8 @@ export const facts = a => `<dl class="facts">${a.map(([k, v]) => `<div><dt>${esc
 export const field = (id, label, value = '', x = '') => `<label class="f">${label}<input id="${id}" value="${esc(value)}" autocomplete="off" ${x}></label>`;
 export const select = (id, label, opts, value) => `<label class="f">${label}<select id="${id}">${opts.map(([v, n]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
 export const area = (id, label, value = '') => `<label class="f">${label}<textarea id="${id}">${esc(value)}</textarea></label>`;
+// The app's logo, drawn so the toes can move while the page refreshes.
+export const PAW = '<svg viewBox="0 0 80 82"><g fill="#F3C6A8"><ellipse class="t" cx="10" cy="37" rx="8.500" ry="11"/><ellipse class="t" cx="29" cy="16" rx="9.500" ry="13"/><ellipse class="t" cx="53" cy="16" rx="9.500" ry="13"/><ellipse class="t" cx="70" cy="37" rx="8.500" ry="11"/><path d="M40 36c15 0 26 14 26 27 0 11-8 15-26 15s-26-4-26-15c0-13 11-27 26-27z"/></g><path class="c" pathLength="1" d="M29 58l9 9 17-18" fill="none" stroke="#203C32" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 export const tickArt = `<svg viewBox="0 0 120 120" aria-hidden="true"><g class="d">${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `<circle cx="${60 + 66 * Math.cos(i * Math.PI / 4)}" cy="${60 + 66 * Math.sin(i * Math.PI / 4)}" r="${i % 2 ? 4 : 7}"/>`).join('')}</g><circle class="c" cx="60" cy="60" r="46"/><path class="k" d="M40 61l14 14 27-29"/></svg>`;
 // Random IDs and codes come from the browser's secure generator.
 export function randomId(n = 22, abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789') {
