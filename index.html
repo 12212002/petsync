@@ -16,6 +16,11 @@
 <div id="off" hidden></div>
 <div id="ptr" aria-hidden="true"></div>
 <div id="view"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
+<script>
+// After a pull to refresh, keep the logo where it was while the page loads again.
+try { const p = JSON.parse(sessionStorage.getItem('petsync.pull')); sessionStorage.removeItem('petsync.pull');
+  if (p && Date.now() - p.at < 15000) { const e = document.getElementById('ptr'); e.innerHTML = p.logo; e.style.cssText = p.style; e.className = 'go'; document.getElementById('view').style.transform = 'translateY(' + p.y + 'px)'; } } catch (e) { /* start normally */ }
+</script>
 <button id="fab" data-a="quick" aria-label="Log something" hidden></button>
 <nav id="nav" aria-label="App sections" hidden></nav>
 <div id="shade" hidden><div id="sheet" role="dialog" aria-modal="true" tabindex="-1"></div></div>

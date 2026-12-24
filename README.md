@@ -81,7 +81,7 @@ Never paste the Firebase key into a chat, an email or any file in the repository
 
 ## Good to know
 
-- **Refresh:** on Home, pull down from the top. PetSync gets the newest entries, and the newest version of the app if there is one.
+- **Refresh:** on Home, pull down from the top. The whole page reloads, with the newest entries and the newest version of the app.
 - **iPhone sign-in:** taps open in Safari, so sign in there. The Home Screen app keeps a separate sign-in. Safari can forget a website that nobody has touched for seven days of use, so press **Done** after a tap now and then.
 - **Calendar reminders:** open **Schedule > Add reminders to my phone calendar**. The calendar doesn't know when a task is already done. If you change the schedule, delete the old events and export again.
 - **Free limits:** if the daily database limit is ever reached, saving stops until it resets. You are not charged.
