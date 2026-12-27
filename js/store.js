@@ -29,6 +29,8 @@ async function firebaseStore() {
     watchDoc: (p, cb, err) => F.onSnapshot(ref(p), { includeMetadataChanges: true }, s => { if (s.exists() || !s.metadata.fromCache) cb(dec(s)); }, err),
     watch: (p, o, cb, err) => F.onSnapshot(q(p, o), { includeMetadataChanges: true }, s => cb(s.docs.map(dec), s.metadata.fromCache), err),
     write: ops => { const b = F.writeBatch(db); for (const [op, p, d] of ops) op === 'set' ? b.set(ref(p), enc(d)) : op === 'update' ? b.update(ref(p), enc(d)) : b.delete(ref(p)); return b.commit(); },
+    // Phones cut the live connection in the background without telling the app. This opens a new one, which brings in whatever was missed.
+    reconnect: async () => { await F.disableNetwork(db); await F.enableNetwork(db); },
     tx: fn => F.runTransaction(db, t => fn({ get: async p => dec(await t.get(ref(p))), set: (p, d) => t.set(ref(p), enc(d)), update: (p, d) => t.update(ref(p), enc(d)) }))
   };
 }
@@ -57,6 +59,7 @@ function demoStore() {
     onUser: cb => { userCb = cb; queueMicrotask(() => cb(user())); }, google: () => enter('Gabriel'), signUp: n => enter(n), signIn: e => enter(e.split('@')[0]), reset: async () => {}, signOut: async () => { ses.set(''); userCb(null); },
     get: async p => one(load(), p), list: async (p, o) => many(load(), p, o),
     watchDoc: (p, cb) => add(d => one(d, p), cb), watch: (p, o, cb) => add(d => many(d, p, o), cb),
+    reconnect: async () => {},
     write: ops => lock(async () => { const d = load(); apply(d, ops); save(d); fire(); }),
     tx: fn => lock(async () => { const d = load(), ops = []; const r = await fn({ get: async p => one(d, p), set: (p, v) => ops.push(['set', p, v]), update: (p, v) => ops.push(['update', p, v]) }); apply(d, ops); save(d); fire(); return r; })
   };
