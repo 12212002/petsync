@@ -30,8 +30,23 @@ const memo = e => ({ 'permission-denied': "You don't have permission to do that.
 const attempt = async (fn, ok) => { if (!navigator.onLine && !isDemo) { toast('Connect to the internet first.'); return false; } try { await fn(); if (ok) toast(ok); return true; } catch (e) { console.error(e); toast(memo(e)); return false; } };
 
 // ---- Loading and live updates ----
-function stop() { for (const u of unsubs) u(); unsubs = []; Object.assign(S, { house: null, members: [], pets: [], tasks: [], tags: [], done: new Map(), activity: [], health: [], loaded: {}, seen: {}, slow: false, stale: false }); clearTimeout(slowTimer); actUnsub = healthUnsub = null; }
+function stop() { for (const u of unsubs) u(); unsubs = []; mineDone.clear(); mineActs = []; Object.assign(S, { house: null, members: [], pets: [], tasks: [], tags: [], done: new Map(), activity: [], health: [], loaded: {}, seen: {}, slow: false, stale: false }); clearTimeout(slowTimer); actUnsub = healthUnsub = null; }
 let actUnsub, healthUnsub, watchedDay, slowTimer;
+// What this phone just saved is shown straight away, without waiting for the live connection to repeat it.
+// `old` lists the versions it replaced, so a late copy of one of those can't undo what's on screen, while a newer change by someone else still wins.
+let mineDone = new Map(), mineActs = [];
+function withMine(rows) {
+  const m = new Map(rows.map(c => [c.id, c]));
+  for (const [id, x] of mineDone) { const c = m.get(id); if (!c || x.old.includes(c.eventId)) m.set(id, x.entry); else mineDone.delete(id); }
+  return m;
+}
+const actsWithMine = rows => { const ids = new Set(rows.map(e => e.id)); mineActs = mineActs.filter(e => !ids.has(e.id)); return [...rows, ...mineActs.filter(e => !S.date || e.day === S.date)].sort((a, b) => b.at - a.at); };
+function showSaved(hid, prev, entry, act) {
+  if (hid !== S.hid) return; const plain = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v === SERVER ? now() : v?.stamp ?? v]));
+  const e = plain(entry), seen = S.done.get(e.id); if (seen?.eventId !== e.eventId) { mineDone.set(e.id, { entry: e, old: [...(mineDone.get(e.id)?.old || []), prev?.eventId] }); S.done.set(e.id, e); }
+  if (!S.activity.some(a => a.id === act.id)) { mineActs.push(plain(act)); S.activity = actsWithMine(S.activity.filter(a => !mineActs.some(b => b.id === a.id))); }
+  render();
+}
 function follow(hid) {
   stop(); S.hid = hid; if (!hid) return render();
   watchedDay = today(); N.state = 'unknown'; // notifications are turned on per household
@@ -40,7 +55,7 @@ function follow(hid) {
   const part = (k, opt, put) => unsubs.push(db.watch(H(k), opt || {}, (rows, cached) => { put(rows); S.seen[k] = true; if (!cached) S.loaded[k] = true; if (k === 'completions') S.stale = cached; changed(); }, lost));
   unsubs.push(db.watchDoc(`households/${hid}`, d => { S.house = d; S.loaded.house = S.seen.house = true; changed(); }, lost));
   part('members', null, r => { S.members = r; }); part('pets', null, r => { S.pets = r.sort((a, b) => a.createdAt - b.createdAt); }); part('tasks', null, r => { S.tasks = r; }); part('tags', null, r => { S.tags = r; });
-  part('completions', { where: [['day', '>=', L.addDays(watchedDay, -7)]] }, r => { S.done = new Map(r.map(c => [c.id, c])); });
+  part('completions', { where: [['day', '>=', L.addDays(watchedDay, -7)]] }, r => { S.done = withMine(r); });
 }
 const PARTS = ['house', 'members', 'pets', 'tasks', 'tags', 'completions'], ready = () => PARTS.every(k => S.loaded[k]);
 // Without a connection the server never answers, so a tap works from the copy saved on this phone.
@@ -48,7 +63,7 @@ const canTap = () => ready() || ((!navigator.onLine || S.slow) && PARTS.every(k 
 function changed() { render(); if (canTap()) checkTap(); if (ready()) { flush(); keepPush(); } }
 function followActivity() {
   actUnsub?.(); const o = S.date ? { where: [['day', '==', S.date]] } : { order: 'at', limit: S.actLimit };
-  actUnsub = db.watch(H('activity'), o, r => { S.activity = r.sort((a, b) => b.at - a.at); S.loaded.activity = true; if (S.tab === 'activity') render(); }, e => toast(memo(e))); unsubs.push(actUnsub);
+  actUnsub = db.watch(H('activity'), o, r => { S.activity = actsWithMine(r); S.loaded.activity = true; if (S.tab === 'activity') render(); }, e => toast(memo(e))); unsubs.push(actUnsub);
 }
 function followHealth() { if (healthUnsub || sitter()) return; healthUnsub = db.watch(H('health'), {}, r => { S.health = r.sort((a, b) => a.date < b.date ? -1 : 1); if (S.tab === 'pets') render(); }, e => toast(memo(e))); unsubs.push(healthUnsub); }
 
@@ -91,13 +106,14 @@ function choose(list, any = []) {
 
 // ---- Recording: one transaction, so a slot can only ever be completed once ----
 async function record(slot, o = {}) {
-  const t = slot.task, id = slot.id, ev = randomId(20), p = H('completions/' + id);
-  return db.tx(async x => {
-    const cur = await x.get(p); if (cur?.status === 'done') throw Object.assign(new Error('already'), { code: 'already', entry: cur });
+  const t = slot.task, id = slot.id, ev = randomId(20), p = H('completions/' + id), hid = S.hid; let prev, entry, act;
+  await db.tx(async x => {
+    const cur = await x.get(p); if (cur?.status === 'done') throw Object.assign(new Error('already'), { code: 'already', entry: cur }); prev = cur;
     const base = { taskId: t.id, petId: t.petId, type: t.type, taskName: t.name, petName: petName(t.petId), day: slot.day, by: S.user.uid, byName: me().name, amount: o.amount ?? t.amount ?? '', note: o.note || '', reason: o.reason || '', clientAt: o.clientAt ? at(o.clientAt) : null };
-    x.set(p, { ...base, due: slot.due, at: SERVER, extra: !!o.reason, confirmed: !!o.confirmed, status: 'done', eventId: ev });
-    x.set(H('activity/' + ev), { ...base, slotId: id, kind: o.reason ? 'extra' : 'done', at: SERVER });
+    x.set(p, entry = { ...base, due: slot.due, at: SERVER, extra: !!o.reason, confirmed: !!o.confirmed, status: 'done', eventId: ev });
+    x.set(H('activity/' + ev), act = { ...base, slotId: id, kind: o.reason ? 'extra' : 'done', at: SERVER });
   });
+  showSaved(hid, prev, { ...entry, id }, { ...act, id: ev });
 }
 async function log(slot, o = {}) {
   const t = slot.task, online = navigator.onLine || isDemo;
@@ -306,7 +322,7 @@ function render(force) {
   const ae = document.activeElement;
   if (!force && !bare && viewKey === k && $('view').contains(ae) && ae.matches('select,input,textarea')) { pendingRender = true; return; }
   pendingRender = false; $('app').classList.toggle('bare', bare); $('nav').hidden = bare; $('fab').hidden = bare || !['home', 'activity'].includes(k); $('demo').hidden = !isDemo;
-  const off = !navigator.onLine && !isDemo; $('off').hidden = bare || !(off || (S.stale && ready() && !refreshing)); $('off').innerHTML = ic('off') + `<span>${off ? 'Offline. This may be out of date.' : 'Reconnecting. This may be out of date.'}</span>`;
+  const off = !navigator.onLine && !isDemo; $('off').hidden = bare || !(off || (S.stale && ready() && !refreshing && !waking)); $('off').innerHTML = ic('off') + `<span>${off ? 'Offline. This may be out of date.' : 'Reconnecting. This may be out of date.'}</span>`;
   if (bare && viewKey === k + S.authMode) return; // don't wipe a form while someone types
   const v = $('view'), same = viewKey === k, strips = same ? [...v.querySelectorAll('.chips')].map(x => x.scrollLeft) : [], top = same ? v.scrollTop : 0, f = document.activeElement?.id; viewKey = bare ? k + S.authMode : k;
   v.innerHTML = k === 'wait' ? '<div class="sk" style="margin-top:80px"></div><div class="sk"></div><div class="sk"></div>' : (V[k] || start[k])(); v.scrollTop = top;
@@ -391,8 +407,9 @@ function download(name, text, mime) { if (window.top !== window) return toast('T
 function printOut(html) { if (window.top !== window) return toast('This works once PetSync is on its own web address.'); $('print').innerHTML = html; window.print(); }
 async function switchTo(hid) { await db.write([['set', `users/${S.user.uid}`, { hid, hids: S.meDoc.hids, name: S.meDoc.name }]]); }
 async function changeEntry(id, fn, kind) {
-  const ev = randomId(20); await db.tx(async x => { const p = H('completions/' + id), c = await x.get(p); if (c?.status !== 'done') throw new Error('Someone has already changed this entry.'); const u = fn(c); x.update(p, { ...u, eventId: ev });
-    x.set(H('activity/' + ev), { slotId: id, kind, taskId: c.taskId, petId: c.petId, type: c.type, taskName: c.taskName, petName: c.petName, day: c.day, by: S.user.uid, byName: me().name, amount: u.amount ?? '', note: kind === 'edit' ? `was: ${[c.amount, c.note].filter(Boolean).join(', ') || 'empty'}${u.note ? '; now: ' + u.note : ''}` : `originally by ${who(c.by)} at ${time(when(c))}`, reason: '', clientAt: null, at: SERVER }); });
+  const ev = randomId(20), hid = S.hid; let prev, entry, act; await db.tx(async x => { const p = H('completions/' + id), c = await x.get(p); if (c?.status !== 'done') throw new Error('Someone has already changed this entry.'); const u = fn(c); x.update(p, { ...u, eventId: ev }); prev = c; entry = { ...c, ...u, eventId: ev, id };
+    x.set(H('activity/' + ev), act = { slotId: id, kind, taskId: c.taskId, petId: c.petId, type: c.type, taskName: c.taskName, petName: c.petName, day: c.day, by: S.user.uid, byName: me().name, amount: u.amount ?? '', note: kind === 'edit' ? `was: ${[c.amount, c.note].filter(Boolean).join(', ') || 'empty'}${u.note ? '; now: ' + u.note : ''}` : `originally by ${who(c.by)} at ${time(when(c))}`, reason: '', clientAt: null, at: SERVER }); });
+  showSaved(hid, prev, entry, { ...act, id: ev });
 }
 
 // ---- Everything a button can do ----
@@ -597,7 +614,15 @@ document.addEventListener('keydown', e => {
 // ---- Start ----
 theme(); $('fab').innerHTML = ic('plus'); readHash();
 addEventListener('hashchange', () => { readHash(); if (canTap()) checkTap(); else { viewKey = ''; render(); } });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (ready()) tick(); if (canTap()) checkTap(); if (ready()) flush(); if (N.state !== 'on') N.state = 'unknown'; } });
+// Back from the background: get a new live connection, so what others logged (or a tag logged in the browser) shows without a refresh.
+let waking = false;
+async function wake() {
+  if (waking || !S.hid || !navigator.onLine) return; waking = true;
+  try { await Promise.race([db.reconnect(), wait(1500)]); } catch (e) { console.error(e); }
+  setTimeout(() => { waking = false; if (S.user) render(); }, 4000); // the "may be out of date" bar would only flash meanwhile
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState !== 'visible') hiddenAt = now(); else { if (ready()) tick(); if (hiddenAt && now() - hiddenAt > 1000) await wake(); if (document.visibilityState !== 'visible') return; if (canTap()) checkTap(); if (ready()) flush(); if (N.state !== 'on') N.state = 'unknown'; } });
 for (const n of ['online', 'offline']) addEventListener(n, () => changed());
 function tick() { if (!S.hid || !ready()) return; if (watchedDay !== today()) { S.day = null; return follow(S.hid); } if (me()?.accessUntil && me().accessUntil < now()) { stop(); S.lost = true; } if (!sheetOpen() && !$('view').contains(document.activeElement)) render(); }
 setInterval(tick, 30000);
